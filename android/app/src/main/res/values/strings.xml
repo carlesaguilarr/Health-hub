@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Health Hub</string>
-    <string name="widget_description">Fitbit Air daily steps, distance, active calories, resting HR &amp; HRV (4x2)</string>
-    <string name="widget_sleep_description">Fitbit Air last sleep duration, bedtime &amp; sleep stages breakdown (4x2)</string>
-    <string name="widget_scale_description">Xiaomi Scale S400 last weigh-in: weight, body fat %, muscle mass &amp; visceral fat (4x2)</string>
-    <string name="widget_scale_scan_description">Start/stop live Xiaomi S400 BLE weigh-ins directly from your home screen (4x2)</string>
+    <string name="widget_description">Health Hub — Steps &amp; Heart (Modular 4×1 / 4×2 / 2×2)</string>
+    <string name="widget_sleep_description">Health Hub — Last Sleep &amp; Stages (Modular 4×1 / 4×2 / 2×2)</string>
+    <string name="widget_scale_description">Health Hub — Xiaomi S400 Body (Modular 4×1 / 4×2 / 2×2)</string>
+    <string name="widget_scale_scan_description">Health Hub — S400 Live Weigh-in (2×1)</string>
 </resources>

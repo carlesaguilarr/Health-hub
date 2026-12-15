@@ -31,9 +31,10 @@ Health Hub combines daily activity, sleep, and heart recovery metrics from a **G
 ### 4. Mobile-First Wabi-Sabi UI & 4 Home Screen Widgets
 - **Sumi & Washi Aesthetic**: Monochrome Japanese ink & paper hierarchy (**Sumi** OLED dark and **Washi** handmade paper light) with deliberate **Shu-iro** vermilion focal points, hairline-divided surfaces, and a clean word-only 4-tab bottom navigation (`Today · Body · Sleep · Reports`).
 - **Bespoke Graphical Telemetry**: Custom-painted open *Ensō* step-goal ring, 7-day heart & HRV sparklines, proportional body composition donut, 4-zone clinical range rulers (Body Fat %, BMI, Visceral Fat), stacked Sleep Architecture column chart, daily steps bar chart, and interactive trend line charts.
-- **4 Matching 4×2 Android Widgets**:
-  - **Steps & Heart**, **Last Sleep**, and **Xiaomi S400 Scale** widgets rendered as unified single Wabi-Sabi cards with hairline dividers, matching your chosen Sumi/Washi theme.
-  - **Live S400 Weigh-in Widget**: Start and stop listening for Xiaomi S400 BLE (`0xFE95`) measurements directly from your Android home screen (`ScaleScanService` + Rust MiBeacon JNI), saving weigh-ins automatically.
+- **3 Modular Wabi-Sabi Android Widgets (`4×1`, `4×2`, `2×2`, `2×1`)**:
+  - **Steps & Heart**, **Last Sleep**, and **Xiaomi S400 Scale** automatically adapt to your launcher size (defaulting to a sleek `4×1` split slab and expanding to rich `4×2` Hanko cards with 7-day HR sparklines, 7-night stacked sleep columns, and 4-zone BIA rulers), with One UI scale compensation and instant **Sumi** / **Washi** theme sync.
+- **Locked `2×1` Live S400 Weigh-in Widget (`ScaleScanWidgetProvider`)**:
+  - Compact `2×1` pill showing your latest S400 reading + instant **Scan / Stop** button to run live Xiaomi S400 BLE (`0xFE95`) weigh-ins from your home screen (`ScaleScanService` + Rust MiBeacon JNI).
 - **Safe-Area Insets & GitHub Update Checker**: Automatic camera-cutout / gesture-bar insets plus on-demand **Check for Updates** in Settings querying GitHub Releases (`carlesaguilarr/Health-hub`).
 
 ---
@@ -58,8 +59,8 @@ Health Hub combines daily activity, sleep, and heart recovery metrics from a **G
         ├── MainActivity.kt             # NativeActivity host, clipboard, insets & release update check
         ├── HealthBridge.kt             # Android Health Connect reader
         ├── BleScaleScanner.kt          # Passive BLE scanner for Xiaomi 0xFE95 broadcasts
-        ├── HealthHubWidgetProvider.kt  # Wabi-Sabi 4x2 home screen widgets (Activity, Sleep, S400, Live)
-        ├── ScaleScanWidgetProvider.kt  # 4th 4x2 widget to trigger live S400 weigh-ins
+        ├── HealthHubWidgetProvider.kt  # Modular Wabi-Sabi widgets (4x1/4x2/2x2/2x1) with One UI scaling
+        ├── ScaleScanWidgetProvider.kt  # Locked 2x1 widget to trigger live S400 weigh-ins
         ├── ScaleScanService.kt         # Foreground BLE service calling Rust MiBeacon JNI
         └── PermissionsActivity.kt      # Runtime permissions & Health Connect manager screen
 ```
