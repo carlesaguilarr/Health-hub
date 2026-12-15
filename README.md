@@ -28,11 +28,12 @@ Health Hub combines daily activity, sleep, and heart recovery metrics from a **G
 - **Weekly (7d), Monthly (30d), and Quarterly (90d)** aggregated reports with period-over-period deltas and linear trend slopes.
 - **Actionable Insights**: Prioritized rules (`Alert`, `Warning`, `Info`, `Good`) across Activity, Sleep, Heart & Recovery, Body Composition, and cross-metric correlations (e.g., detecting muscle loss during rapid weight loss or correlating short sleep with elevated resting HR / depressed HRV).
 
-### 4. Mobile-First UI (Tuned for High-DPI Tall Screens like Galaxy S25 Ultra)
-- **Warm Brown-to-Orange Palette**: Espresso-brown to burnt-orange/amber dark theme (plus a warm latte-to-orange light theme).
-- **Safe-Area Insets**: Automatic camera-cutout top padding and gesture-bar bottom padding via Android `WindowInsets`.
-- **Touch-Scrubbable Charts**: Clean, uncrowded bar and line charts where touching or sliding across the graphic highlights the data point and displays its full breakdown in a dedicated readout bar **below** the chart (so your finger never covers the values).
-- **Custom Vector Icons**: All navigation, header, status, clear, and delete icons are rendered as resolution-independent vector shapes via `egui::Painter`.
+### 4. Mobile-First Wabi-Sabi UI & Home Screen Widgets
+- **Sumi & Washi Palette**: Monochrome Japanese ink & paper aesthetic (**Sumi** OLED dark and **Washi** warm handmade paper light) with deliberate **Shu-iro** vermilion focal points.
+- **Graphical Telemetry**: Open *Ensō* step-goal ring, 7-day heart & HRV sparklines, proportional body composition donut, and precision 4-zone clinical range rulers for Body Fat %, BMI, and Visceral Fat.
+- **3 Matching 4×2 Android Widgets**: Steps & Resting HR, Last Sleep & Stages, and Xiaomi S400 Weight & Body Fat widgets that automatically sync with your chosen Sumi/Washi theme.
+- **Safe-Area Insets & Touch-Scrubbable Charts**: Automatic camera-cutout top padding, gesture-bar bottom padding, and charts with a dedicated readout bar below so your finger never covers values.
+- **GitHub Releases Update Checker**: On-demand **Check for Updates** in Settings queries the GitHub Releases API (`Challsss/Health-hub`) and links straight to the APK download.
 
 ---
 
@@ -53,10 +54,11 @@ Health Hub combines daily activity, sleep, and heart recovery metrics from a **G
 │   └── platform.rs             # JNI bridge (Android) & desktop simulation fallback
 └── android/                    # Android Gradle project (Kotlin bridge)
     └── app/src/main/java/com/example/androidapp/
-        ├── MainActivity.kt         # NativeActivity host, clipboard & WindowInsets bridge
-        ├── HealthBridge.kt         # Android Health Connect reader
-        ├── BleScaleScanner.kt      # Passive BLE scanner for Xiaomi 0xFE95 broadcasts
-        └── PermissionsActivity.kt  # Runtime permissions & Health Connect manager screen
+        ├── MainActivity.kt             # NativeActivity host, clipboard, insets & release update check
+        ├── HealthBridge.kt             # Android Health Connect reader
+        ├── BleScaleScanner.kt          # Passive BLE scanner for Xiaomi 0xFE95 broadcasts
+        ├── HealthHubWidgetProvider.kt  # 3 Wabi-Sabi 4x2 home screen widgets (Activity, Sleep, S400)
+        └── PermissionsActivity.kt      # Runtime permissions & Health Connect manager screen
 ```
 
 ---
@@ -93,5 +95,5 @@ The built APK is generated at `android/app/build/outputs/apk/debug/app-debug.apk
 ---
 
 ## Privacy & Security
-- **100% Local Storage**: All Health Connect records and Xiaomi S400 measurements are stored exclusively on your device in the app's private storage (`health_hub_store.json`).
-- **No Cloud or Telemetry**: The app does not request the `INTERNET` permission on Android and never transmits your health data or BLE bindkey over the network.
+- **100% Local Health Storage**: All Health Connect records, sleep stages, and Xiaomi S400 measurements stay exclusively on your device (`health_hub_store.json`).
+- **No Telemetry or Cloud Sync**: Your health metrics and BLE bindkey are never uploaded anywhere. The `INTERNET` permission is used strictly on demand when you manually tap **Check for Updates** in Settings (read-only GET to GitHub Releases).

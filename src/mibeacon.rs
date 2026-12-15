@@ -13,6 +13,21 @@ type AesCcm = Ccm<Aes128, U4, U12>;
 
 /// MiBeacon object id carrying S400 weight / heart rate / impedance.
 pub const OBJ_S400_BODY: u16 = 0x6E16;
+/// Xiaomi MiBeacon product ID for the Body Composition Scale S400 (`MJTZC01YM`).
+pub const DEVICE_ID_S400: u16 = 0x3BD5;
+
+/// Read the unencrypted MiBeacon product/device ID from a raw 0xFE95 payload.
+pub fn peek_device_id(data: &[u8]) -> Option<u16> {
+    if data.len() < 5 {
+        return None;
+    }
+    Some(u16::from_le_bytes([data[2], data[3]]))
+}
+
+/// True when the raw 0xFE95 service-data header identifies a Xiaomi S400 scale.
+pub fn is_s400_frame(data: &[u8]) -> bool {
+    peek_device_id(data) == Some(DEVICE_ID_S400)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MiBeaconError {
@@ -288,6 +303,14 @@ impl S400Assembler {
         key: Option<&[u8; 16]>,
         now_ms: i64,
     ) -> Option<S400Measurement> {
+        // Ignore nearby non-S400 Xiaomi MiBeacon devices (thermometers, bands, etc.)
+        // so they don't trigger spurious bindkey decryption errors.
+        if let Some(dev_id) = peek_device_id(data) {
+            if dev_id != DEVICE_ID_S400 {
+                return self.flush_if_stale(now_ms);
+            }
+        }
+
         // The scale repeats each packet many times; skip identical repeats.
         let dedupe_key = (data.get(4).copied().unwrap_or(0), data.to_vec());
         if self.last_counter.as_ref() == Some(&dedupe_key) {
@@ -517,5 +540,18 @@ mod tests {
             parse_mac("8C:D0:B2:F6:BE:EF"),
             Some([0x8c, 0xd0, 0xb2, 0xf6, 0xbe, 0xef])
         );
+    }
+
+    #[test]
+    fn assembler_ignores_non_s400_xiaomi_devices() {
+        let mac = parse_mac(MAC_A).unwrap();
+        let key = parse_bindkey(KEY_A).unwrap();
+        let mut a = S400Assembler::default();
+        // Device ID 0x055B (Xiaomi thermometer) instead of 0x3BD5 (S400)
+        let other = [0x58, 0x58, 0x5B, 0x05, 0x01, 0xaa, 0xbb, 0xcc, 0xdd];
+        assert!(!is_s400_frame(&other));
+        assert!(a.feed(mac, &other, Some(&key), 1_000).is_none());
+        assert_eq!(a.decrypt_failures, 0);
+        assert!(a.last_error.is_none());
     }
 }

@@ -71,17 +71,42 @@ class ScaleWidgetProvider : AppWidgetProvider() {
     }
 }
 
-internal object WidgetUpdater {
-    // Official Nord Palette (Polar Night, Snow Storm & Frost)
-    private val NORD0 = Color.parseColor("#2E3440")
-    private val NORD2 = Color.parseColor("#434C5E")
-    private val NORD4 = Color.parseColor("#D8DEE9")
-    private val NORD6 = Color.parseColor("#ECEFF4")
-    private val NORD7 = Color.parseColor("#8FBCBB")
-    private val NORD8 = Color.parseColor("#88C0D0")
-    private val NORD9 = Color.parseColor("#81A1C1")
-    private val NORD10 = Color.parseColor("#5E81AC")
+internal data class WidgetPalette(
+    val bg: Int,
+    val surface: Int,
+    val border: Int,
+    val inkStrong: Int,
+    val inkMid: Int,
+    val inkMuted: Int,
+    val track: Int,
+    val red: Int,
+) {
+    companion object {
+        fun sumi(): WidgetPalette = WidgetPalette(
+            bg = Color.parseColor("#0E0D0C"),
+            surface = Color.parseColor("#171614"),
+            border = Color.parseColor("#2D2A26"),
+            inkStrong = Color.parseColor("#F2EFE9"),
+            inkMid = Color.parseColor("#B5AFA6"),
+            inkMuted = Color.parseColor("#847E76"),
+            track = Color.parseColor("#45413C"),
+            red = Color.parseColor("#DC3E35"),
+        )
 
+        fun washi(): WidgetPalette = WidgetPalette(
+            bg = Color.parseColor("#F2EFE9"),
+            surface = Color.parseColor("#FAF8F3"),
+            border = Color.parseColor("#D8D2C7"),
+            inkStrong = Color.parseColor("#1A1917"),
+            inkMid = Color.parseColor("#4C4842"),
+            inkMuted = Color.parseColor("#746E66"),
+            track = Color.parseColor("#D6D0C5"),
+            red = Color.parseColor("#C63028"),
+        )
+    }
+}
+
+internal object WidgetUpdater {
     private const val BAR_W = 420
     private const val BAR_H = 44
 
@@ -120,6 +145,46 @@ internal object WidgetUpdater {
         }
     }
 
+    private fun paletteFor(root: JSONObject?): Pair<WidgetPalette, Boolean> {
+        val isDark = root?.optJSONObject("settings")?.optBoolean("dark_mode", true) ?: true
+        val pal = if (isDark) WidgetPalette.sumi() else WidgetPalette.washi()
+        return Pair(pal, isDark)
+    }
+
+    private fun applyWidgetTheme(views: RemoteViews, pal: WidgetPalette, isDark: Boolean) {
+        views.setInt(
+            R.id.widget_root,
+            "setBackgroundResource",
+            if (isDark) R.drawable.widget_bg else R.drawable.widget_bg_washi
+        )
+        val panelRes = if (isDark) R.drawable.widget_panel_bg else R.drawable.widget_panel_bg_washi
+        views.setInt(R.id.widget_left_panel, "setBackgroundResource", panelRes)
+        views.setInt(R.id.widget_right_panel, "setBackgroundResource", panelRes)
+
+        views.setTextColor(R.id.widget_left_label, pal.inkMuted)
+        views.setTextColor(R.id.widget_right_label, pal.inkMuted)
+        views.setTextColor(R.id.widget_left_main, pal.inkStrong)
+        views.setTextColor(R.id.widget_right_main, pal.inkStrong)
+        views.setTextColor(R.id.widget_left_sub, pal.inkMid)
+        views.setTextColor(R.id.widget_right_sub, pal.inkMid)
+    }
+
+    private fun piecewise4ZoneNorm(
+        value: Float,
+        b1: Float,
+        b2: Float,
+        b3: Float,
+        loFloor: Float,
+        hiCeil: Float
+    ): Float {
+        return when {
+            value < b1 -> ((value - loFloor) / max(0.1f, b1 - loFloor)).coerceIn(0.05f, 0.98f) * 0.25f
+            value < b2 -> 0.25f + ((value - b1) / max(0.1f, b2 - b1)).coerceIn(0.02f, 0.98f) * 0.25f
+            value < b3 -> 0.50f + ((value - b2) / max(0.1f, b3 - b2)).coerceIn(0.02f, 0.98f) * 0.25f
+            else -> 0.75f + ((value - b3) / max(0.1f, hiCeil - b3)).coerceIn(0.02f, 0.95f) * 0.25f
+        }
+    }
+
     // -----------------------------------------------------------------------
     // 1. Last Day Steps & Heart 4x2 Widget
     // -----------------------------------------------------------------------
@@ -127,18 +192,21 @@ internal object WidgetUpdater {
         val views = RemoteViews(context.packageName, R.layout.widget_health_hub)
         attachLaunchIntent(context, views, 101)
 
+        val root = loadStore(context)
+        val (pal, isDark) = paletteFor(root)
+        applyWidgetTheme(views, pal, isDark)
+
         views.setTextViewText(R.id.widget_left_label, "STEPS")
         views.setTextViewText(R.id.widget_right_label, "RESTING HR")
 
-        val root = loadStore(context)
         val daysObj = root?.optJSONObject("days")
         if (daysObj == null) {
             views.setTextViewText(R.id.widget_left_main, "0")
             views.setTextViewText(R.id.widget_left_sub, "0.0 km • 0 kcal")
             views.setTextViewText(R.id.widget_right_main, "– bpm")
             views.setTextViewText(R.id.widget_right_sub, "HRV – • Ex 0m")
-            views.setImageViewBitmap(R.id.widget_left_chart, drawProgressPill(0f, NORD8))
-            views.setImageViewBitmap(R.id.widget_right_chart, drawRangeIndicatorBar(0f))
+            views.setImageViewBitmap(R.id.widget_left_chart, drawInkProgressBar(0f, pal, false))
+            views.setImageViewBitmap(R.id.widget_right_chart, drawWabiRangeBar(0f, pal))
             mgr.updateAppWidget(widgetId, views)
             return
         }
@@ -187,7 +255,7 @@ internal object WidgetUpdater {
             }
 
             if (rhrVal != null) {
-                rhrNorm = ((rhrVal.toFloat() - 45f) / 45f).coerceIn(0.05f, 0.95f)
+                rhrNorm = piecewise4ZoneNorm(rhrVal.toFloat(), 50f, 70f, 85f, 38f, 105f)
             }
 
             val rhrMain = rhrVal?.let { String.format(Locale.US, "%.0f bpm", it) } ?: "– bpm"
@@ -202,9 +270,8 @@ internal object WidgetUpdater {
             views.setTextViewText(R.id.widget_right_sub, "$hrvStr • $exStr")
         }
 
-        val stepColor = if (stepsRatio >= 1f) NORD7 else NORD8
-        views.setImageViewBitmap(R.id.widget_left_chart, drawProgressPill(stepsRatio, stepColor))
-        views.setImageViewBitmap(R.id.widget_right_chart, drawRangeIndicatorBar(rhrNorm))
+        views.setImageViewBitmap(R.id.widget_left_chart, drawInkProgressBar(stepsRatio, pal, true))
+        views.setImageViewBitmap(R.id.widget_right_chart, drawWabiRangeBar(rhrNorm, pal))
         mgr.updateAppWidget(widgetId, views)
     }
 
@@ -215,18 +282,21 @@ internal object WidgetUpdater {
         val views = RemoteViews(context.packageName, R.layout.widget_health_hub)
         attachLaunchIntent(context, views, 102)
 
+        val root = loadStore(context)
+        val (pal, isDark) = paletteFor(root)
+        applyWidgetTheme(views, pal, isDark)
+
         views.setTextViewText(R.id.widget_left_label, "LAST SLEEP")
         views.setTextViewText(R.id.widget_right_label, "SLEEP STAGES")
 
-        val root = loadStore(context)
         val sleepArr = root?.optJSONArray("sleep")
         if (sleepArr == null || sleepArr.length() == 0) {
             views.setTextViewText(R.id.widget_left_main, "–h –m")
             views.setTextViewText(R.id.widget_left_sub, "Bedtime –")
             views.setTextViewText(R.id.widget_right_main, "Deep –")
             views.setTextViewText(R.id.widget_right_sub, "REM – • Light –")
-            views.setImageViewBitmap(R.id.widget_left_chart, drawProgressPill(0f, NORD8))
-            views.setImageViewBitmap(R.id.widget_right_chart, drawSleepStagePill(0f, 0f, 0f, 0f))
+            views.setImageViewBitmap(R.id.widget_left_chart, drawInkProgressBar(0f, pal, false))
+            views.setImageViewBitmap(R.id.widget_right_chart, drawSleepStagePill(0f, 0f, 0f, 0f, pal))
             mgr.updateAppWidget(widgetId, views)
             return
         }
@@ -242,6 +312,7 @@ internal object WidgetUpdater {
             var deepMin = 0.0
             var remMin = 0.0
             var lightMin = 0.0
+            var sleepingMin = 0.0
             var awakeMin = 0.0
             val stages = sObj.optJSONArray("stages")
             if (stages != null && stages.length() > 0) {
@@ -251,8 +322,10 @@ internal object WidgetUpdater {
                     when (st.optString("kind")) {
                         "Deep" -> deepMin += dur
                         "Rem" -> remMin += dur
-                        "Awake" -> awakeMin += dur
-                        else -> lightMin += dur
+                        "Light" -> lightMin += dur
+                        "Sleeping" -> sleepingMin += dur
+                        "Awake", "AwakeInBed", "OutOfBed" -> awakeMin += dur
+                        else -> {}
                     }
                 }
             } else {
@@ -260,7 +333,7 @@ internal object WidgetUpdater {
             }
 
             val asleepMin = if (stages != null && stages.length() > 0) {
-                deepMin + remMin + lightMin
+                deepMin + remMin + lightMin + sleepingMin
             } else {
                 inBedMin
             }
@@ -295,7 +368,7 @@ internal object WidgetUpdater {
 
             views.setImageViewBitmap(
                 R.id.widget_left_chart,
-                drawProgressPill(sleepRatio, if (sleepRatio >= 0.88f) NORD7 else NORD8)
+                drawInkProgressBar(sleepRatio, pal, sleepRatio >= 0.88f)
             )
             views.setImageViewBitmap(
                 R.id.widget_right_chart,
@@ -303,7 +376,8 @@ internal object WidgetUpdater {
                     deepMin.toFloat(),
                     remMin.toFloat(),
                     lightMin.toFloat(),
-                    awakeMin.toFloat()
+                    awakeMin.toFloat(),
+                    pal
                 )
             )
         }
@@ -318,18 +392,21 @@ internal object WidgetUpdater {
         val views = RemoteViews(context.packageName, R.layout.widget_health_hub)
         attachLaunchIntent(context, views, 103)
 
+        val root = loadStore(context)
+        val (pal, isDark) = paletteFor(root)
+        applyWidgetTheme(views, pal, isDark)
+
         views.setTextViewText(R.id.widget_left_label, "LAST WEIGHT")
         views.setTextViewText(R.id.widget_right_label, "BODY FAT")
 
-        val root = loadStore(context)
         val scaleArr = root?.optJSONArray("scale")
         if (scaleArr == null || scaleArr.length() == 0) {
             views.setTextViewText(R.id.widget_left_main, "– kg")
             views.setTextViewText(R.id.widget_left_sub, "BMI – • Muscle –")
             views.setTextViewText(R.id.widget_right_main, "– %")
             views.setTextViewText(R.id.widget_right_sub, "Visceral – • Water –%")
-            views.setImageViewBitmap(R.id.widget_left_chart, drawRangeIndicatorBar(0f))
-            views.setImageViewBitmap(R.id.widget_right_chart, drawRangeIndicatorBar(0f))
+            views.setImageViewBitmap(R.id.widget_left_chart, drawWabiRangeBar(0f, pal))
+            views.setImageViewBitmap(R.id.widget_right_chart, drawWabiRangeBar(0f, pal))
             mgr.updateAppWidget(widgetId, views)
             return
         }
@@ -339,12 +416,12 @@ internal object WidgetUpdater {
             val w = mObj.optDouble("weight_kg", 0.0).toFloat()
             val profile = root.optJSONObject("profile")
             val heightCm = profile?.optDouble("height_cm", 175.0)?.toFloat() ?: 175.0f
-            val birthYear = profile?.optInt("birth_year", 1995) ?: 1995
+            val birthYear = profile?.optInt("birth_year", 1990) ?: 1990
             val male = (profile?.optString("sex", "Male") ?: "Male") == "Male"
             val age = max(10, LocalDate.now().year - birthYear).toFloat()
             val hM = heightCm / 100f
             val bmi = w / (hM * hM)
-            val bmiNorm = ((bmi - 15f) / 20f).coerceIn(0.05f, 0.95f)
+            val bmiNorm = piecewise4ZoneNorm(bmi, 18.5f, 25.0f, 30.0f, 14.0f, 40.0f)
 
             val z1 = if (!mObj.isNull("impedance_low")) {
                 mObj.optDouble("impedance_low", 0.0).toFloat()
@@ -356,7 +433,6 @@ internal object WidgetUpdater {
             val valid2 = z2 in 100f..3000f
 
             views.setTextViewText(R.id.widget_left_main, String.format(Locale.US, "%.1f kg", w))
-            views.setImageViewBitmap(R.id.widget_left_chart, drawRangeIndicatorBar(bmiNorm))
 
             if (valid1 || valid2) {
                 val isDual = valid1 && valid2
@@ -398,7 +474,15 @@ internal object WidgetUpdater {
                     (((w * 305f) / (sub + 48f)) - 2.9f + age * 0.15f).coerceIn(1f, 50f)
                 }
 
-                val bfNorm = ((bf - 6f) / 32f).coerceIn(0.05f, 0.95f)
+                val (bfLo, bfHi, bfObese) = when {
+                    male && age < 40f -> Triple(8f, 20f, 25f)
+                    male && age < 60f -> Triple(11f, 22f, 28f)
+                    male -> Triple(13f, 25f, 30f)
+                    !male && age < 40f -> Triple(21f, 33f, 39f)
+                    !male && age < 60f -> Triple(23f, 34f, 40f)
+                    else -> Triple(24f, 36f, 42f)
+                }
+                val bfNorm = piecewise4ZoneNorm(bf, bfLo, bfHi, bfObese, 4f, bfObese + 12f)
 
                 views.setTextViewText(
                     R.id.widget_left_sub,
@@ -412,7 +496,11 @@ internal object WidgetUpdater {
                     R.id.widget_right_sub,
                     String.format(Locale.US, "Visceral %.0f • Water %.1f%%", vf, water)
                 )
-                views.setImageViewBitmap(R.id.widget_right_chart, drawRangeIndicatorBar(bfNorm))
+                views.setImageViewBitmap(
+                    R.id.widget_left_chart,
+                    drawCompositionStrip(muscle, fatMass, bone, pal)
+                )
+                views.setImageViewBitmap(R.id.widget_right_chart, drawWabiRangeBar(bfNorm, pal))
             } else {
                 views.setTextViewText(
                     R.id.widget_left_sub,
@@ -420,7 +508,8 @@ internal object WidgetUpdater {
                 )
                 views.setTextViewText(R.id.widget_right_main, "– %")
                 views.setTextViewText(R.id.widget_right_sub, "Step barefoot for BIA")
-                views.setImageViewBitmap(R.id.widget_right_chart, drawRangeIndicatorBar(0f))
+                views.setImageViewBitmap(R.id.widget_left_chart, drawWabiRangeBar(bmiNorm, pal))
+                views.setImageViewBitmap(R.id.widget_right_chart, drawWabiRangeBar(0f, pal))
             }
         }
 
@@ -428,82 +517,102 @@ internal object WidgetUpdater {
     }
 
     // =======================================================================
-    // Simple, Clean Single-Value Health Widget Graphics (Nord Theme)
+    // Japanese Wabi-Sabi Widget Graphics (Sumi / Washi / Shu-iro)
     // =======================================================================
 
     /**
-     * Clean rounded progress bar pill (used for today's Step goal and last night's Sleep goal).
+     * Minimalist Sumi-ink progress bar with optional Shu-iro vermilion active tip.
      */
-    private fun drawProgressPill(ratio: Float, fillColor: Int): Bitmap {
+    private fun drawInkProgressBar(
+        ratio: Float,
+        pal: WidgetPalette,
+        redTip: Boolean
+    ): Bitmap {
         val bmp = Bitmap.createBitmap(BAR_W, BAR_H, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        val top = 10f
-        val bot = BAR_H - 10f
+        val top = 11f
+        val bot = BAR_H - 11f
         val r = (bot - top) * 0.5f
 
-        // Track
-        paint.color = NORD2
+        paint.color = pal.track
         canvas.drawRoundRect(RectF(0f, top, BAR_W.toFloat(), bot), r, r, paint)
 
-        // Fill
         val clamped = ratio.coerceIn(0f, 1f)
         if (clamped > 0.01f) {
             val fillW = max(r * 2f, clamped * BAR_W)
-            paint.color = fillColor
+            paint.color = pal.inkStrong
             canvas.drawRoundRect(RectF(0f, top, fillW, bot), r, r, paint)
+
+            if (redTip) {
+                val tipW = (bot - top) * 1.15f
+                val tipLeft = max(0f, fillW - tipW)
+                paint.color = pal.red
+                canvas.drawRoundRect(RectF(tipLeft, top, fillW, bot), r, r, paint)
+            }
         }
         return bmp
     }
 
     /**
-     * Clean 4-segment Nord Frost range bar with a crisp Snow Storm indicator dot
-     * (used for last Resting HR, last BMI, and last Body Fat %).
+     * Japanese precision 4-segment monochrome ruler with Shu-iro vermilion marker dot.
      */
-    private fun drawRangeIndicatorBar(normPos: Float): Bitmap {
+    private fun drawWabiRangeBar(normPos: Float, pal: WidgetPalette): Bitmap {
         val bmp = Bitmap.createBitmap(BAR_W, BAR_H, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        val top = 12f
-        val bot = BAR_H - 12f
-        val r = (bot - top) * 0.5f
+        val top = 14f
+        val bot = BAR_H - 14f
+        val r = 4f
         val gap = 6f
         val segW = (BAR_W - gap * 3f) / 4f
-        val cols = intArrayOf(NORD9, NORD7, NORD8, NORD10)
 
         for (i in 0..3) {
             val x0 = i * (segW + gap)
-            paint.color = cols[i]
+            paint.color = if (i == 1) pal.inkStrong else pal.track
             canvas.drawRoundRect(RectF(x0, top, x0 + segW, bot), r, r, paint)
         }
 
+        // Subtle vertical graduation ticks at boundaries
+        paint.color = pal.border
+        for (i in 0..4) {
+            val tx = ((i / 4f) * BAR_W).coerceIn(1.5f, BAR_W - 1.5f)
+            canvas.drawRect(tx - 1.2f, top - 4f, tx + 1.2f, bot + 4f, paint)
+        }
+
         if (normPos > 0f) {
-            val cx = (normPos.coerceIn(0.04f, 0.96f) * BAR_W)
+            val cx = normPos.coerceIn(0.04f, 0.96f) * BAR_W
             val cy = BAR_H * 0.5f
-            paint.color = NORD0
-            canvas.drawCircle(cx, cy, 14f, paint)
-            paint.color = NORD6
-            canvas.drawCircle(cx, cy, 10f, paint)
+            paint.color = pal.surface
+            canvas.drawCircle(cx, cy, 13.5f, paint)
+            paint.color = pal.red
+            canvas.drawCircle(cx, cy, 9.5f, paint)
         }
         return bmp
     }
 
     /**
-     * Clean 4-segment proportional pill bar for Last Sleep Stages (Deep, REM, Light, Awake).
+     * 4-segment proportional pill bar for Last Sleep Stages (Deep=Ink, REM=Red, Light=Muted, Awake=Track).
      */
-    private fun drawSleepStagePill(deep: Float, rem: Float, light: Float, awake: Float): Bitmap {
+    private fun drawSleepStagePill(
+        deep: Float,
+        rem: Float,
+        light: Float,
+        awake: Float,
+        pal: WidgetPalette
+    ): Bitmap {
         val bmp = Bitmap.createBitmap(BAR_W, BAR_H, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        val top = 10f
-        val bot = BAR_H - 10f
-        val r = (bot - top) * 0.5f
+        val top = 11f
+        val bot = BAR_H - 11f
+        val r = 5f
         val total = max(1f, deep + rem + light + awake)
 
-        paint.color = NORD2
+        paint.color = pal.track
         canvas.drawRoundRect(RectF(0f, top, BAR_W.toFloat(), bot), r, r, paint)
 
         if (deep + rem + light + awake <= 0f) {
@@ -511,16 +620,60 @@ internal object WidgetUpdater {
         }
 
         val stages = listOf(
-            Pair(deep, NORD10),  // Deep: Frost Deep Blue
-            Pair(rem, NORD8),    // REM: Frost Ice Cyan
-            Pair(light, NORD7),  // Light: Frost Teal
-            Pair(awake, NORD4)   // Awake: Snow Storm
+            Pair(deep, pal.inkStrong),
+            Pair(rem, pal.red),
+            Pair(light, pal.inkMuted),
+            Pair(awake, pal.track)
         )
 
         var x = 0f
         val gap = 4f
         for ((mins, col) in stages) {
             val w = (mins / total) * BAR_W
+            if (w > gap) {
+                paint.color = col
+                canvas.drawRoundRect(
+                    RectF(x, top, min(BAR_W.toFloat(), x + w - gap), bot),
+                    r,
+                    r,
+                    paint
+                )
+                x += w
+            }
+        }
+        return bmp
+    }
+
+    /**
+     * Proportional 3-compartment strip for Xiaomi S400 (Muscle=Ink, Fat=Red, Bone=Muted).
+     */
+    private fun drawCompositionStrip(
+        muscle: Float,
+        fat: Float,
+        bone: Float,
+        pal: WidgetPalette
+    ): Bitmap {
+        val bmp = Bitmap.createBitmap(BAR_W, BAR_H, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        val top = 11f
+        val bot = BAR_H - 11f
+        val r = 5f
+        val total = max(1f, muscle + fat + bone)
+
+        paint.color = pal.track
+        canvas.drawRoundRect(RectF(0f, top, BAR_W.toFloat(), bot), r, r, paint)
+
+        val parts = listOf(
+            Pair(muscle, pal.inkStrong),
+            Pair(fat, pal.red),
+            Pair(bone, pal.inkMuted)
+        )
+        var x = 0f
+        val gap = 4f
+        for ((kg, col) in parts) {
+            val w = (kg / total) * BAR_W
             if (w > gap) {
                 paint.color = col
                 canvas.drawRoundRect(

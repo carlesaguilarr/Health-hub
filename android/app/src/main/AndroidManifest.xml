@@ -18,6 +18,9 @@
         android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="30" />
 
+    <!-- Used exclusively when the user manually taps "Check for Updates" (GitHub Releases API) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Health Connect permissions for Google Fitbit Air metrics -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
     <uses-permission android:name="android.permission.health.READ_DISTANCE" />

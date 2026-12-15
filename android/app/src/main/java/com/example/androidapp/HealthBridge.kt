@@ -13,6 +13,7 @@ import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.reflect.KClass
 
 object HealthBridge {
     val PERMISSIONS: Set<String> = setOf(
@@ -29,6 +30,7 @@ object HealthBridge {
         HealthPermission.getReadPermission(RespiratoryRateRecord::class),
         HealthPermission.getReadPermission(WeightRecord::class),
         HealthPermission.getReadPermission(BodyFatRecord::class),
+        HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY,
     )
 
     fun isAvailable(context: Context): Boolean {
@@ -55,6 +57,27 @@ object HealthBridge {
         } catch (_: Throwable) {
             0
         }
+    }
+
+    private suspend fun <T : Record> readAllRecords(
+        client: HealthConnectClient,
+        recordType: KClass<T>,
+        range: TimeRangeFilter,
+    ): List<T> {
+        val all = ArrayList<T>()
+        var pageToken: String? = null
+        do {
+            val resp = client.readRecords(
+                ReadRecordsRequest(
+                    recordType = recordType,
+                    timeRangeFilter = range,
+                    pageToken = pageToken,
+                )
+            )
+            all.addAll(resp.records)
+            pageToken = resp.pageToken
+        } while (pageToken != null)
+        return all
     }
 
     fun readAllJson(context: Context, startMs: Long, endMs: Long): String = runBlocking {
@@ -134,10 +157,8 @@ object HealthBridge {
 
         // Sleep sessions
         try {
-            val sleepResp = client.readRecords(
-                ReadRecordsRequest(SleepSessionRecord::class, timeRangeFilter = range)
-            )
-            for (s in sleepResp.records) {
+            val sleepRecords = readAllRecords(client, SleepSessionRecord::class, range)
+            for (s in sleepRecords) {
                 val endZoned = s.endTime.atZone(zone)
                 val startZoned = s.startTime.atZone(zone)
                 val bedtimeMin = startZoned.hour * 60 + startZoned.minute
@@ -164,10 +185,8 @@ object HealthBridge {
 
         // HRV RMSSD
         try {
-            val resp = client.readRecords(
-                ReadRecordsRequest(HeartRateVariabilityRmssdRecord::class, timeRangeFilter = range)
-            )
-            for (r in resp.records) {
+            val records = readAllRecords(client, HeartRateVariabilityRmssdRecord::class, range)
+            for (r in records) {
                 val dt = r.time.atZone(zone).toLocalDate().toString()
                 hrvArr.put(JSONObject().apply {
                     put("timeMs", r.time.toEpochMilli())
@@ -181,10 +200,8 @@ object HealthBridge {
 
         // SpO2
         try {
-            val resp = client.readRecords(
-                ReadRecordsRequest(OxygenSaturationRecord::class, timeRangeFilter = range)
-            )
-            for (r in resp.records) {
+            val records = readAllRecords(client, OxygenSaturationRecord::class, range)
+            for (r in records) {
                 val dt = r.time.atZone(zone).toLocalDate().toString()
                 spo2Arr.put(JSONObject().apply {
                     put("timeMs", r.time.toEpochMilli())
@@ -198,10 +215,8 @@ object HealthBridge {
 
         // Respiratory rate
         try {
-            val resp = client.readRecords(
-                ReadRecordsRequest(RespiratoryRateRecord::class, timeRangeFilter = range)
-            )
-            for (r in resp.records) {
+            val records = readAllRecords(client, RespiratoryRateRecord::class, range)
+            for (r in records) {
                 val dt = r.time.atZone(zone).toLocalDate().toString()
                 respArr.put(JSONObject().apply {
                     put("timeMs", r.time.toEpochMilli())
@@ -215,10 +230,8 @@ object HealthBridge {
 
         // Weight
         try {
-            val resp = client.readRecords(
-                ReadRecordsRequest(WeightRecord::class, timeRangeFilter = range)
-            )
-            for (r in resp.records) {
+            val records = readAllRecords(client, WeightRecord::class, range)
+            for (r in records) {
                 weightArr.put(JSONObject().apply {
                     put("timeMs", r.time.toEpochMilli())
                     put("kg", r.weight.inKilograms)
@@ -231,10 +244,8 @@ object HealthBridge {
 
         // Body fat
         try {
-            val resp = client.readRecords(
-                ReadRecordsRequest(BodyFatRecord::class, timeRangeFilter = range)
-            )
-            for (r in resp.records) {
+            val records = readAllRecords(client, BodyFatRecord::class, range)
+            for (r in records) {
                 bodyFatArr.put(JSONObject().apply {
                     put("timeMs", r.time.toEpochMilli())
                     put("value", r.percentage.value)

@@ -7,11 +7,157 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use chrono::{Duration, Local, NaiveDate};
+use serde::Deserialize;
 
 use crate::model::{
     DayMetrics, MeasurementSource, ScaleMeasurement, SleepSession, SleepStage, StageKind,
 };
 use crate::store::{HealthImport, Store};
+
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const GITHUB_LATEST_RELEASE_API: &str =
+    "https://api.github.com/repos/Challsss/Health-hub/releases/latest";
+pub const GITHUB_RELEASES_URL: &str = "https://github.com/Challsss/Health-hub/releases";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseInfo {
+    pub tag_name: String,
+    pub version: String,
+    pub name: String,
+    pub body: String,
+    pub html_url: String,
+    pub apk_download_url: Option<String>,
+    pub published_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateCheckOutcome {
+    UpToDate {
+        current: String,
+        latest: String,
+        html_url: String,
+    },
+    UpdateAvailable {
+        current: String,
+        release: ReleaseInfo,
+    },
+    NoReleasesYet {
+        current: String,
+        releases_url: String,
+    },
+}
+
+pub fn parse_semver(s: &str) -> Option<(u32, u32, u32)> {
+    let clean = s.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split(['-', '+']).next()?.trim();
+    if core.is_empty() {
+        return None;
+    }
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn is_newer_version(latest: &str, current: &str) -> bool {
+    match (parse_semver(latest), parse_semver(current)) {
+        (Some(l), Some(c)) => l > c,
+        _ => {
+            let l = latest.trim().trim_start_matches(['v', 'V']);
+            let c = current.trim().trim_start_matches(['v', 'V']);
+            !l.is_empty() && l != c
+        }
+    }
+}
+
+pub fn parse_github_release_json(
+    raw: &str,
+    current_version: &str,
+) -> Result<UpdateCheckOutcome, String> {
+    #[derive(Deserialize)]
+    struct GhAsset {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        browser_download_url: String,
+    }
+    #[derive(Deserialize)]
+    struct GhRelease {
+        #[serde(default)]
+        __status: Option<u16>,
+        #[serde(default)]
+        __error: Option<String>,
+        #[serde(default)]
+        tag_name: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        html_url: String,
+        #[serde(default)]
+        published_at: String,
+        #[serde(default)]
+        assets: Vec<GhAsset>,
+    }
+
+    let parsed: GhRelease =
+        serde_json::from_str(raw).map_err(|e| format!("Invalid GitHub response: {e}"))?;
+
+    if let Some(err) = parsed.__error {
+        return Err(err);
+    }
+    if parsed.__status == Some(404) {
+        return Ok(UpdateCheckOutcome::NoReleasesYet {
+            current: current_version.to_string(),
+            releases_url: GITHUB_RELEASES_URL.to_string(),
+        });
+    }
+    if parsed.tag_name.trim().is_empty() {
+        return Err("GitHub release metadata missing tag_name".to_string());
+    }
+
+    let version = parsed
+        .tag_name
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_string();
+    let html_url = if parsed.html_url.trim().is_empty() {
+        GITHUB_RELEASES_URL.to_string()
+    } else {
+        parsed.html_url
+    };
+    let apk_download_url = parsed
+        .assets
+        .into_iter()
+        .find(|a| {
+            a.name.to_ascii_lowercase().ends_with(".apk")
+                && a.browser_download_url.starts_with("https://")
+        })
+        .map(|a| a.browser_download_url);
+
+    if is_newer_version(&version, current_version) {
+        Ok(UpdateCheckOutcome::UpdateAvailable {
+            current: current_version.to_string(),
+            release: ReleaseInfo {
+                tag_name: parsed.tag_name,
+                version,
+                name: parsed.name,
+                body: parsed.body,
+                html_url,
+                apk_download_url,
+                published_at: parsed.published_at,
+            },
+        })
+    } else {
+        Ok(UpdateCheckOutcome::UpToDate {
+            current: current_version.to_string(),
+            latest: version,
+            html_url,
+        })
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct BleRawAdvertisement {
@@ -45,6 +191,7 @@ pub enum PlatformEvent {
         target: ClipboardTarget,
         text: String,
     },
+    UpdateChecked(Result<UpdateCheckOutcome, String>),
 }
 
 pub struct PlatformBridge {
@@ -245,6 +392,17 @@ impl PlatformBridge {
     }
 
     pub fn set_ble_scanning(&mut self, enable: bool) {
+        self.set_ble_scanning_inner(enable, true);
+    }
+
+    /// Stops BLE scanning without emitting a status message that would overwrite a weigh-in banner.
+    pub fn stop_ble_scanning_quiet(&mut self) {
+        if self.scanning {
+            self.set_ble_scanning_inner(false, false);
+        }
+    }
+
+    fn set_ble_scanning_inner(&mut self, enable: bool, emit_status: bool) {
         self.scanning = enable;
         #[cfg(target_os = "android")]
         {
@@ -257,12 +415,14 @@ impl PlatformBridge {
                 };
                 match android_impl::call_void(method) {
                     Ok(()) => {
-                        let msg = if enable {
-                            "Scanning for Xiaomi S400 — step on the scale barefoot."
-                        } else {
-                            "BLE scan stopped."
-                        };
-                        let _ = tx.send(PlatformEvent::Status(msg.to_string()));
+                        if emit_status {
+                            let msg = if enable {
+                                "Scanning for Xiaomi S400 — step on the scale barefoot."
+                            } else {
+                                "BLE scan stopped."
+                            };
+                            let _ = tx.send(PlatformEvent::Status(msg.to_string()));
+                        }
                     }
                     Err(e) => {
                         let _ = tx.send(PlatformEvent::Status(format!("BLE scan error: {e}")));
@@ -272,29 +432,30 @@ impl PlatformBridge {
         }
         #[cfg(not(target_os = "android"))]
         {
-            let msg = if enable {
-                "Desktop mode: BLE scan active. Tap 'Simulate S400' to test."
-            } else {
-                "BLE scan stopped."
-            };
-            let _ = self.tx.send(PlatformEvent::Status(msg.to_string()));
+            if emit_status {
+                let msg = if enable {
+                    "Desktop mode: BLE scan active. Tap 'Simulate S400' to test."
+                } else {
+                    "BLE scan stopped."
+                };
+                let _ = self.tx.send(PlatformEvent::Status(msg.to_string()));
+            }
         }
     }
 
     pub fn poll_ble_packets(&self) {
-        if !self.scanning {
-            return;
-        }
-        #[cfg(target_os = "android")]
-        {
-            let tx = self.tx.clone();
-            std::thread::spawn(move || {
-                if let Ok(ads) = android_impl::poll_ble_events() {
-                    if !ads.is_empty() {
-                        let _ = tx.send(PlatformEvent::BleAdvertisements(ads));
+        if self.scanning {
+            #[cfg(target_os = "android")]
+            {
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    if let Ok(ads) = android_impl::poll_ble_events() {
+                        if !ads.is_empty() {
+                            let _ = tx.send(PlatformEvent::BleAdvertisements(ads));
+                        }
                     }
-                }
-            });
+                });
+            }
         }
     }
 
@@ -323,6 +484,97 @@ impl PlatformBridge {
         ]));
         (MAC, KEY)
     }
+
+    pub fn check_for_updates(&self) {
+        let tx = self.tx.clone();
+        #[cfg(target_os = "android")]
+        {
+            std::thread::spawn(move || {
+                let res = android_impl::call_string("fetchLatestReleaseJson")
+                    .and_then(|json| parse_github_release_json(&json, APP_VERSION));
+                let _ = tx.send(PlatformEvent::UpdateChecked(res));
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            std::thread::spawn(move || {
+                let res = desktop_fetch_latest_release();
+                let _ = tx.send(PlatformEvent::UpdateChecked(res));
+            });
+        }
+    }
+
+    pub fn open_url(&self, url: String) {
+        if !url.starts_with("https://") {
+            let _ = self.tx.send(PlatformEvent::Status(
+                "Blocked non-HTTPS URL.".to_string(),
+            ));
+            return;
+        }
+        #[cfg(target_os = "android")]
+        {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = android_impl::call_with_string("openUrl", &url) {
+                    let _ = tx.send(PlatformEvent::Status(format!("Could not open URL: {e}")));
+                }
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            std::thread::spawn(move || {
+                #[cfg(target_os = "windows")]
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", &url])
+                    .spawn();
+                #[cfg(target_os = "macos")]
+                let _ = std::process::Command::new("open").arg(&url).spawn();
+                #[cfg(all(unix, not(target_os = "macos")))]
+                let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+            });
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_fetch_latest_release() -> Result<UpdateCheckOutcome, String> {
+    let out = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "8",
+            "-w",
+            "\n%{http_code}",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: HealthHub-Desktop",
+            GITHUB_LATEST_RELEASE_API,
+        ])
+        .output()
+        .map_err(|e| format!("Failed to invoke curl: {e}"))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("Network request failed: {}", stderr.trim()));
+    }
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut lines = stdout.rsplitn(2, '\n');
+    let code_str = lines.next().unwrap_or("").trim();
+    let body = lines.next().unwrap_or("");
+    let code = code_str.parse::<u16>().unwrap_or(0);
+
+    if code == 404 {
+        return Ok(UpdateCheckOutcome::NoReleasesYet {
+            current: APP_VERSION.to_string(),
+            releases_url: GITHUB_RELEASES_URL.to_string(),
+        });
+    }
+    if !(200..300).contains(&code) {
+        return Err(format!("GitHub HTTP {code}"));
+    }
+    parse_github_release_json(body, APP_VERSION)
 }
 
 /// Populate realistic 35-day Fitbit Air + Xiaomi S400 data so the user can immediately
@@ -610,5 +862,79 @@ pub mod android_impl {
                 time_ms: r.time_ms,
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_semver_and_compare() {
+        assert_eq!(parse_semver("v0.3.0"), Some((0, 3, 0)));
+        assert_eq!(parse_semver("0.4.1-beta.2"), Some((0, 4, 1)));
+        assert_eq!(parse_semver("V1.2"), Some((1, 2, 0)));
+        assert_eq!(parse_semver("invalid"), None);
+
+        assert!(is_newer_version("0.3.1", "0.3.0"));
+        assert!(is_newer_version("v1.0.0", "0.9.9"));
+        assert!(!is_newer_version("0.3.0", "0.3.0"));
+        assert!(!is_newer_version("0.2.9", "0.3.0"));
+    }
+
+    #[test]
+    fn parse_github_release_update_available() {
+        let json = r#"{
+            "tag_name": "v0.4.0",
+            "name": "Health Hub v0.4.0",
+            "body": "Wabi-Sabi polish",
+            "html_url": "https://github.com/Challsss/Health-hub/releases/tag/v0.4.0",
+            "published_at": "2026-12-20T10:00:00Z",
+            "assets": [
+                {
+                    "name": "checksums.txt",
+                    "browser_download_url": "https://github.com/Challsss/Health-hub/releases/download/v0.4.0/checksums.txt"
+                },
+                {
+                    "name": "HealthHub-v0.4.0.apk",
+                    "browser_download_url": "https://github.com/Challsss/Health-hub/releases/download/v0.4.0/HealthHub-v0.4.0.apk"
+                }
+            ]
+        }"#;
+        let out = parse_github_release_json(json, "0.3.0").unwrap();
+        match out {
+            UpdateCheckOutcome::UpdateAvailable { current, release } => {
+                assert_eq!(current, "0.3.0");
+                assert_eq!(release.version, "0.4.0");
+                assert_eq!(
+                    release.apk_download_url.as_deref(),
+                    Some("https://github.com/Challsss/Health-hub/releases/download/v0.4.0/HealthHub-v0.4.0.apk")
+                );
+            }
+            other => panic!("Expected UpdateAvailable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_github_release_up_to_date_and_errors() {
+        let same = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/Challsss/Health-hub/releases/tag/v0.3.0","assets":[]}"#;
+        assert!(matches!(
+            parse_github_release_json(same, "0.3.0").unwrap(),
+            UpdateCheckOutcome::UpToDate { .. }
+        ));
+
+        let no_rel = r#"{"__status":404}"#;
+        assert!(matches!(
+            parse_github_release_json(no_rel, "0.3.0").unwrap(),
+            UpdateCheckOutcome::NoReleasesYet { .. }
+        ));
+
+        let err_json = r#"{"__error":"timeout"}"#;
+        assert_eq!(
+            parse_github_release_json(err_json, "0.3.0").unwrap_err(),
+            "timeout"
+        );
+
+        assert!(parse_github_release_json("{not json", "0.3.0").is_err());
     }
 }

@@ -14,6 +14,16 @@ $env:ANDROID_NDK_HOME = $ndk
 $env:ANDROID_NDK_ROOT = $ndk
 if (Test-Path $jbr) {
     $env:JAVA_HOME = $jbr
+} elseif (-not $env:JAVA_HOME -or -not (Test-Path "$env:JAVA_HOME\bin\javac.exe")) {
+    $localJdk = Get-ChildItem "$env:LOCALAPPDATA\Android\jdk-17\*" -Directory -ErrorAction SilentlyContinue |
+        Where-Object { Test-Path (Join-Path $_.FullName "bin\javac.exe") } |
+        Select-Object -First 1 -ExpandProperty FullName
+    $scoopJdk = "$env:USERPROFILE\scoop\apps\temurin17-jdk\current"
+    if ($localJdk) {
+        $env:JAVA_HOME = $localJdk
+    } elseif (Test-Path "$scoopJdk\bin\javac.exe") {
+        $env:JAVA_HOME = $scoopJdk
+    }
 }
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:USERPROFILE\scoop\apps\mingw\current\bin;$sdk\platform-tools;$env:JAVA_HOME\bin;$env:PATH"
 
@@ -42,12 +52,27 @@ try {
     Pop-Location
 }
 
-$apk = Join-Path $PSScriptRoot "android\app\build\outputs\apk\debug\app-debug.apk"
+$apk = if ($Release) {
+    $signed = Join-Path $PSScriptRoot "android\app\build\outputs\apk\release\app-release.apk"
+    if (Test-Path $signed) { $signed } else { Join-Path $PSScriptRoot "android\app\build\outputs\apk\release\app-release-unsigned.apk" }
+} else {
+    Join-Path $PSScriptRoot "android\app\build\outputs\apk\debug\app-debug.apk"
+}
 if (Test-Path $apk) {
     Write-Host "==> APK built at: $apk"
     if ($Install) {
         Write-Host "==> Installing and launching on connected device/emulator..."
-        adb install -r $apk
-        adb shell am start -n com.example.androidapp/.MainActivity
+        $serial = adb devices |
+            Select-String -Pattern '^([^\s]+)\tdevice$' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value } |
+            Select-Object -First 1
+        if ($serial) {
+            Write-Host "==> Targeting device: $serial"
+            adb -s $serial install -r $apk
+            adb -s $serial shell am start -n com.example.androidapp/.MainActivity
+        } else {
+            adb install -r $apk
+            adb shell am start -n com.example.androidapp/.MainActivity
+        }
     }
 }

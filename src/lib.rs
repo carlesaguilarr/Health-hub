@@ -14,7 +14,7 @@ pub fn run_desktop() -> eframe::Result {
     use eframe::egui;
     env_logger::init();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([480.0, 840.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([411.0, 891.0]),
         ..Default::default()
     };
     eframe::run_native(

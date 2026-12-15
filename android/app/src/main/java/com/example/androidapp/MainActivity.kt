@@ -7,11 +7,14 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowInsets
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -82,15 +85,15 @@ class MainActivity : NativeActivity() {
     @Suppress("unused")
     fun getSafeInsetsJson(): String {
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
-        var topDp = 48f
-        var bottomDp = 28f
+        var topDp = 42f
+        var bottomDp = 18f
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val insets = window?.decorView?.rootWindowInsets?.getInsetsIgnoringVisibility(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
             )
             if (insets != null) {
-                topDp = (insets.top / density).coerceAtLeast(44f)
-                bottomDp = (insets.bottom / density).coerceAtLeast(24f)
+                topDp = (insets.top / density).coerceAtLeast(42f)
+                bottomDp = (insets.bottom / density).coerceAtLeast(18f)
             }
         }
         return JSONObject().apply {
@@ -147,5 +150,51 @@ class MainActivity : NativeActivity() {
     @Suppress("unused")
     fun pollBleEventsJson(): String {
         return bleScanner.pollEventsJson()
+    }
+
+    @Suppress("unused")
+    fun fetchLatestReleaseJson(): String {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL("https://api.github.com/repos/Challsss/Health-hub/releases/latest")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "HealthHub-Android")
+            }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else if (code == 404) {
+                """{"__status":404}"""
+            } else {
+                val errBody = conn.errorStream
+                    ?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }
+                    ?.take(160)
+                    ?: ""
+                JSONObject()
+                    .put("__error", "GitHub HTTP $code${if (errBody.isNotEmpty()) ": $errBody" else ""}")
+                    .toString()
+            }
+        } catch (t: Throwable) {
+            JSONObject().put("__error", t.message ?: t.javaClass.simpleName).toString()
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    @Suppress("unused")
+    fun openUrl(url: String) {
+        if (!url.startsWith("https://")) return
+        runOnUiThread {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                startActivity(intent)
+            } catch (_: Throwable) {
+            }
+        }
     }
 }

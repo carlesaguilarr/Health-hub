@@ -47,14 +47,14 @@ class PermissionsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        window.statusBarColor = Color.parseColor("#2E3440")
-        window.navigationBarColor = Color.parseColor("#2E3440")
+        window.statusBarColor = Color.parseColor("#0E0D0C")
+        window.navigationBarColor = Color.parseColor("#0E0D0C")
 
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).toInt()
 
         val rootScroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#2E3440"))
+            setBackgroundColor(Color.parseColor("#0E0D0C"))
             isFillViewport = true
         }
 
@@ -66,18 +66,18 @@ class PermissionsActivity : ComponentActivity() {
         val title = TextView(this).apply {
             text = "Permissions & Health Connect"
             textSize = 22f
-            setTextColor(Color.parseColor("#ECEFF4"))
+            setTextColor(Color.parseColor("#F2EFE9"))
             setPadding(0, 0, 0, dp(12))
         }
 
         statusView = TextView(this).apply {
             textSize = 15f
-            setTextColor(Color.parseColor("#88C0D0"))
+            setTextColor(Color.parseColor("#F2EFE9"))
             setPadding(dp(16), dp(16), dp(16), dp(16))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#3B4252"))
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#4C566A"))
+                setColor(Color.parseColor("#171614"))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#2D2A26"))
             }
         }
 
@@ -85,10 +85,10 @@ class PermissionsActivity : ComponentActivity() {
             text = """
                 • Fitbit Air metrics (steps, distance, calories, exercise, heart rate, resting HR, HRV, sleep) are read via Android Health Connect.
                 • Xiaomi Scale S400 measurements are received via Bluetooth Low Energy (BLE 0xFE95 broadcasts).
-                • All data stays 100% locally on your phone.
+                • All health data stays 100% locally on your phone.
             """.trimIndent()
             textSize = 14f
-            setTextColor(Color.parseColor("#D8DEE9"))
+            setTextColor(Color.parseColor("#B5AFA6"))
             setPadding(0, dp(16), 0, dp(24))
         }
 
@@ -100,8 +100,8 @@ class PermissionsActivity : ComponentActivity() {
                 setTextColor(Color.parseColor(fgHex))
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor(bgHex))
-                    cornerRadius = dp(14).toFloat()
-                    setStroke(dp(1), Color.parseColor("#4C566A"))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), Color.parseColor("#2D2A26"))
                 }
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -118,32 +118,32 @@ class PermissionsActivity : ComponentActivity() {
 
         val btnRequest = styledButton(
             "Request Missing Permissions",
-            "#88C0D0",
-            "#2E3440"
+            "#DC3E35",
+            "#FAF8F4"
         ) {
             requestAll()
         }
 
         val btnHealthConnect = styledButton(
             "Manage Health Connect Permissions",
-            "#434C5E",
-            "#ECEFF4"
+            "#211F1C",
+            "#F2EFE9"
         ) {
             openHealthConnectSettings()
         }
 
         val btnAppSettings = styledButton(
             "Open Android App Permissions",
-            "#434C5E",
-            "#ECEFF4"
+            "#211F1C",
+            "#F2EFE9"
         ) {
             openAppSettings()
         }
 
         val btnDone = styledButton(
             "← Back to Health Hub",
-            "#3B4252",
-            "#88C0D0"
+            "#171614",
+            "#B5AFA6"
         ) {
             finish()
         }

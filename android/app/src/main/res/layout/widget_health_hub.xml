@@ -10,6 +10,7 @@
 
     <!-- Left Card -->
     <LinearLayout
+        android:id="@+id/widget_left_panel"
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_marginEnd="6dp"
@@ -28,10 +29,10 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:includeFontPadding="false"
-            android:letterSpacing="0.05"
+            android:letterSpacing="0.06"
             android:maxLines="1"
             android:text="STEPS"
-            android:textColor="#81A1C1"
+            android:textColor="#847E76"
             android:textSize="11sp"
             android:textStyle="bold" />
 
@@ -49,7 +50,7 @@
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="–"
-            android:textColor="#ECEFF4"
+            android:textColor="#F2EFE9"
             android:textSize="25sp"
             android:textStyle="bold" />
 
@@ -65,7 +66,7 @@
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="–"
-            android:textColor="#D8DEE9"
+            android:textColor="#B5AFA6"
             android:textSize="12.5sp"
             android:textStyle="bold" />
 
@@ -80,6 +81,7 @@
 
     <!-- Right Card -->
     <LinearLayout
+        android:id="@+id/widget_right_panel"
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_marginStart="6dp"
@@ -98,10 +100,10 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:includeFontPadding="false"
-            android:letterSpacing="0.05"
+            android:letterSpacing="0.06"
             android:maxLines="1"
             android:text="RESTING HR"
-            android:textColor="#81A1C1"
+            android:textColor="#847E76"
             android:textSize="11sp"
             android:textStyle="bold" />
 
@@ -119,7 +121,7 @@
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="–"
-            android:textColor="#88C0D0"
+            android:textColor="#F2EFE9"
             android:textSize="25sp"
             android:textStyle="bold" />
 
@@ -135,7 +137,7 @@
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="–"
-            android:textColor="#D8DEE9"
+            android:textColor="#B5AFA6"
             android:textSize="12.5sp"
             android:textStyle="bold" />
 

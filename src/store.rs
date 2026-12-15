@@ -11,14 +11,43 @@ use crate::model::{
     UserProfile,
 };
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+fn default_dark_mode() -> bool {
+    true
+}
+
+fn default_sync_days_back() -> i64 {
+    30
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     /// 32 hex char MiBeacon bindkey of the S400.
+    #[serde(default)]
     pub bindkey: String,
     /// Only accept S400 measurements for this scale user slot (None = any).
+    #[serde(default)]
     pub scale_profile_id: Option<u8>,
     /// Restrict to this scale MAC (learned automatically on first successful decrypt).
+    #[serde(default)]
     pub scale_mac: Option<String>,
+    /// Persisted UI theme (true = Sumi Dark, false = Washi Light).
+    #[serde(default = "default_dark_mode")]
+    pub dark_mode: bool,
+    /// Persisted Health Connect sync window in days (30, 90, or 365).
+    #[serde(default = "default_sync_days_back")]
+    pub sync_days_back: i64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            bindkey: String::new(),
+            scale_profile_id: None,
+            scale_mac: None,
+            dark_mode: default_dark_mode(),
+            sync_days_back: default_sync_days_back(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -382,11 +411,23 @@ mod tests {
         let path = dir.join("store.json");
         let mut s = Store::load(&path);
         s.settings.bindkey = "abc".into();
+        s.settings.dark_mode = false;
+        s.settings.sync_days_back = 90;
         s.profile = Some(UserProfile::default());
         s.save().unwrap();
         let s2 = Store::load(&path);
         assert_eq!(s2.settings.bindkey, "abc");
+        assert!(!s2.settings.dark_mode);
+        assert_eq!(s2.settings.sync_days_back, 90);
         assert!(s2.profile.is_some());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn legacy_settings_json_uses_sensible_defaults() {
+        let legacy = r#"{"settings":{"bindkey":"00112233445566778899aabbccddeeff"}}"#;
+        let s: Store = serde_json::from_str(legacy).unwrap();
+        assert!(s.settings.dark_mode);
+        assert_eq!(s.settings.sync_days_back, 30);
     }
 }
