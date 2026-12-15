@@ -16,8 +16,8 @@ use crate::store::{HealthImport, Store};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const GITHUB_LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/Challsss/Health-hub/releases/latest";
-pub const GITHUB_RELEASES_URL: &str = "https://github.com/Challsss/Health-hub/releases";
+    "https://api.github.com/repos/carlesaguilarr/Health-hub/releases/latest";
+pub const GITHUB_RELEASES_URL: &str = "https://github.com/carlesaguilarr/Health-hub/releases";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseInfo {
@@ -540,7 +540,7 @@ impl PlatformBridge {
 fn desktop_fetch_latest_release() -> Result<UpdateCheckOutcome, String> {
     let out = std::process::Command::new("curl")
         .args([
-            "-sS",
+            "-sSL",
             "--max-time",
             "8",
             "-w",
@@ -888,16 +888,16 @@ mod tests {
             "tag_name": "v0.4.0",
             "name": "Health Hub v0.4.0",
             "body": "Wabi-Sabi polish",
-            "html_url": "https://github.com/Challsss/Health-hub/releases/tag/v0.4.0",
+            "html_url": "https://github.com/carlesaguilarr/Health-hub/releases/tag/v0.4.0",
             "published_at": "2026-12-20T10:00:00Z",
             "assets": [
                 {
                     "name": "checksums.txt",
-                    "browser_download_url": "https://github.com/Challsss/Health-hub/releases/download/v0.4.0/checksums.txt"
+                    "browser_download_url": "https://github.com/carlesaguilarr/Health-hub/releases/download/v0.4.0/checksums.txt"
                 },
                 {
                     "name": "HealthHub-v0.4.0.apk",
-                    "browser_download_url": "https://github.com/Challsss/Health-hub/releases/download/v0.4.0/HealthHub-v0.4.0.apk"
+                    "browser_download_url": "https://github.com/carlesaguilarr/Health-hub/releases/download/v0.4.0/HealthHub-v0.4.0.apk"
                 }
             ]
         }"#;
@@ -908,7 +908,7 @@ mod tests {
                 assert_eq!(release.version, "0.4.0");
                 assert_eq!(
                     release.apk_download_url.as_deref(),
-                    Some("https://github.com/Challsss/Health-hub/releases/download/v0.4.0/HealthHub-v0.4.0.apk")
+                    Some("https://github.com/carlesaguilarr/Health-hub/releases/download/v0.4.0/HealthHub-v0.4.0.apk")
                 );
             }
             other => panic!("Expected UpdateAvailable, got {other:?}"),
@@ -917,7 +917,7 @@ mod tests {
 
     #[test]
     fn parse_github_release_up_to_date_and_errors() {
-        let same = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/Challsss/Health-hub/releases/tag/v0.3.0","assets":[]}"#;
+        let same = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/carlesaguilarr/Health-hub/releases/tag/v0.3.0","assets":[]}"#;
         assert!(matches!(
             parse_github_release_json(same, "0.3.0").unwrap(),
             UpdateCheckOutcome::UpToDate { .. }

@@ -4438,7 +4438,7 @@ impl HealthHubApp {
             );
             ui.add(
                 egui::Label::new(
-                    RichText::new("Checks GitHub Releases (Challsss/Health-hub) on demand.")
+                    RichText::new("Checks GitHub Releases (carlesaguilarr/Health-hub) on demand.")
                         .size(12.0)
                         .color(p.muted),
                 )
@@ -4836,7 +4836,7 @@ mod tests {
                     body: "Improved Wabi-Sabi graphics and BLE reliability.".into(),
                     html_url: platform::GITHUB_RELEASES_URL.into(),
                     apk_download_url: Some(
-                        "https://github.com/Challsss/Health-hub/releases/download/v0.3.1/HealthHub.apk"
+                        "https://github.com/carlesaguilarr/Health-hub/releases/download/v0.3.1/HealthHub.apk"
                             .into(),
                     ),
                     published_at: "2026-12-15T18:00:00Z".into(),

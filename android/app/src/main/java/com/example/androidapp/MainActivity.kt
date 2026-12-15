@@ -156,9 +156,10 @@ class MainActivity : NativeActivity() {
     fun fetchLatestReleaseJson(): String {
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL("https://api.github.com/repos/Challsss/Health-hub/releases/latest")
+            val url = URL("https://api.github.com/repos/carlesaguilarr/Health-hub/releases/latest")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                instanceFollowRedirects = true
                 connectTimeout = 8000
                 readTimeout = 8000
                 setRequestProperty("Accept", "application/vnd.github+json")

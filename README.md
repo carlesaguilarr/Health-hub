@@ -33,7 +33,7 @@ Health Hub combines daily activity, sleep, and heart recovery metrics from a **G
 - **Graphical Telemetry**: Open *Ensō* step-goal ring, 7-day heart & HRV sparklines, proportional body composition donut, and precision 4-zone clinical range rulers for Body Fat %, BMI, and Visceral Fat.
 - **3 Matching 4×2 Android Widgets**: Steps & Resting HR, Last Sleep & Stages, and Xiaomi S400 Weight & Body Fat widgets that automatically sync with your chosen Sumi/Washi theme.
 - **Safe-Area Insets & Touch-Scrubbable Charts**: Automatic camera-cutout top padding, gesture-bar bottom padding, and charts with a dedicated readout bar below so your finger never covers values.
-- **GitHub Releases Update Checker**: On-demand **Check for Updates** in Settings queries the GitHub Releases API (`Challsss/Health-hub`) and links straight to the APK download.
+- **GitHub Releases Update Checker**: On-demand **Check for Updates** in Settings queries the GitHub Releases API (`carlesaguilarr/Health-hub`) and links straight to the APK download.
 
 ---
 
