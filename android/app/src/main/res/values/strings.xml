@@ -4,4 +4,5 @@
     <string name="widget_description">Fitbit Air daily steps, distance, active calories, resting HR &amp; HRV (4x2)</string>
     <string name="widget_sleep_description">Fitbit Air last sleep duration, bedtime &amp; sleep stages breakdown (4x2)</string>
     <string name="widget_scale_description">Xiaomi Scale S400 last weigh-in: weight, body fat %, muscle mass &amp; visceral fat (4x2)</string>
+    <string name="widget_scale_scan_description">Start/stop live Xiaomi S400 BLE weigh-ins directly from your home screen (4x2)</string>
 </resources>

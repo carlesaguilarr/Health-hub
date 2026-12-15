@@ -389,6 +389,10 @@ impl S400Assembler {
     pub fn has_pending(&self) -> bool {
         self.pending.is_some()
     }
+
+    pub fn pending_weight(&self) -> Option<f32> {
+        self.pending.map(|p| p.weight_kg)
+    }
 }
 
 #[cfg(test)]

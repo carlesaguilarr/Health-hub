@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <!-- Sumi OLED dark background; no outer stroke so One UI squircle corners never clip a border -->
-    <solid android:color="#0E0D0C" />
+    <!-- Sumi Wabi-Sabi unified card surface; no outer stroke for One UI squircle corners -->
+    <solid android:color="#171614" />
     <corners android:radius="28dp" />
 </shape>

@@ -1,56 +1,29 @@
 //! Mobile-first Japanese Wabi-Sabi UI for Health Hub (Fitbit Air + Xiaomi S400 Scale).
-//! Sumi (warm obsidian dark) & Washi (handmade paper light) grayscale hierarchy with
-//! deliberate Shu-iro vermilion focal points, tuned for tall high-DPI screens like the Galaxy S25 Ultra.
+//! Sumi (warm obsidian dark) & Washi (handmade paper light) grayscale hierarchy,
+//! deliberate Shu-iro vermilion focal points, hairline-divided surfaces, word-only bottom nav,
+//! and bespoke custom-painted charts tuned for tall high-DPI screens (e.g. Galaxy S25 Ultra).
 
-use std::time::{Duration as StdDuration, Instant};
+use std::time::{Duration as StdDuration, Instant, SystemTime};
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 use eframe::egui::{
     self, Align, Color32, FontId, Frame, Layout, Margin, RichText, Rounding, Sense, Stroke, Ui,
     Vec2,
 };
-use egui_plot::{Bar, BarChart, HLine, Line, Plot, PlotPoints, Points, VLine};
 
 use crate::bodycomp::{self, Rating};
 use crate::mibeacon::{self, S400Assembler};
 use crate::model::{
     BodyComposition, DayMetrics, MeasurementSource, ScaleMeasurement, Sex, SleepBreakdown,
-    UserProfile,
+    SleepSession, UserProfile,
 };
 use crate::platform::{self, ClipboardTarget, PlatformBridge, PlatformEvent, UpdateCheckOutcome};
 use crate::reports::{self, Period, Report, Severity};
 use crate::store::Store;
 
 // ---------------------------------------------------------------------------
-// Icons, Status Levels & Wabi-Sabi Palette (Sumi / Washi / Shu-iro)
+// Palette, Button Styles & Wabi-Sabi Design System (Sumi / Washi / Shu-iro)
 // ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Icon {
-    Home,
-    Activity,
-    Moon,
-    Scale,
-    Chart,
-    Settings,
-    Sync,
-    Radar,
-    Stop,
-    Clipboard,
-    Clear,
-    Trash,
-    Key,
-    Check,
-    Sparkle,
-    Sun,
-    Calendar,
-    Info,
-    Warn,
-    Alert,
-    Plus,
-    Download,
-    ExternalLink,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatusLevel {
@@ -58,6 +31,14 @@ pub enum StatusLevel {
     Success,
     Warn,
     Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BtnStyle {
+    PrimaryRed,
+    InkSolid,
+    Subtle,
+    Danger,
 }
 
 #[derive(Clone, Copy)]
@@ -72,11 +53,7 @@ struct Palette {
     muted: Color32,
     track: Color32,
     red: Color32,
-    primary: Color32,
-    good: Color32,
     warn: Color32,
-    alert: Color32,
-    info: Color32,
     sleep_deep: Color32,
     sleep_rem: Color32,
     sleep_light: Color32,
@@ -95,21 +72,17 @@ impl Palette {
             surface: Color32::from_rgb(23, 22, 20),       // #171614 Charcoal paper
             surface_alt: Color32::from_rgb(33, 31, 28),   // #211F1C Elevated slate
             border: Color32::from_rgb(45, 42, 38),        // #2D2A26 Ink hairline
-            border_subtle: Color32::from_rgb(36, 33, 30), // #24211E Subtle divider
+            border_subtle: Color32::from_rgb(36, 33, 30), // #24211E Hairline divider
             text: ink,                                    // #F2EFE9 Rice paper
             ink_mid: mid,                                 // #B5AFA6 Warm ash
             muted: stone,                                 // #847E76 Stone grey
-            track: Color32::from_rgb(69, 65, 60),         // #45413C Track fill
+            track: Color32::from_rgb(64, 60, 55),         // #403C37 Pale charcoal
             red,                                          // #DC3E35 Shu-iro vermilion
-            primary: red,
-            good: ink,
             warn: Color32::from_rgb(209, 102, 88),        // #D16658 Muted clay vermilion
-            alert: red,
-            info: mid,
             sleep_deep: ink,
             sleep_rem: red,
             sleep_light: stone,
-            sleep_awake: Color32::from_rgb(62, 58, 53),
+            sleep_awake: Color32::from_rgb(56, 52, 48),
         }
     }
 
@@ -120,21 +93,17 @@ impl Palette {
         let stone = Color32::from_rgb(116, 110, 102);
         let red = Color32::from_rgb(198, 48, 40);
         Self {
-            bg: Color32::from_rgb(242, 239, 233),         // #F2EFE9 Washi paper
-            surface: Color32::from_rgb(250, 248, 243),    // #FAF8F3 Warm ivory card
-            surface_alt: Color32::from_rgb(234, 229, 220),// #EAE5DC Pressed paper
-            border: Color32::from_rgb(216, 210, 199),     // #D8D2C7 Paper hairline
+            bg: Color32::from_rgb(242, 239, 233),            // #F2EFE9 Washi paper
+            surface: Color32::from_rgb(250, 248, 243),       // #FAF8F3 Warm ivory card
+            surface_alt: Color32::from_rgb(234, 229, 220),   // #EAE5DC Pressed paper
+            border: Color32::from_rgb(216, 210, 199),        // #D8D2C7 Paper hairline
             border_subtle: Color32::from_rgb(227, 221, 211), // #E3DDD3 Soft fold
-            text: ink,                                    // #1A1917 Sumi ink
-            ink_mid: mid,                                 // #4C4842 Diluted ink
-            muted: stone,                                 // #746E66 Warm stone
-            track: Color32::from_rgb(214, 208, 197),      // #D6D0C5 Pale track
-            red,                                          // #C63028 Hanko vermilion
-            primary: red,
-            good: ink,
-            warn: Color32::from_rgb(176, 72, 62),         // #B0483E Clay red
-            alert: red,
-            info: mid,
+            text: ink,                                       // #1A1917 Sumi ink
+            ink_mid: mid,                                    // #4C4842 Diluted ink
+            muted: stone,                                    // #746E66 Warm stone
+            track: Color32::from_rgb(214, 208, 197),         // #D6D0C5 Pale track
+            red,                                             // #C63028 Hanko vermilion
+            warn: Color32::from_rgb(176, 72, 62),            // #B0483E Clay red
             sleep_deep: ink,
             sleep_rem: red,
             sleep_light: Color32::from_rgb(150, 143, 133),
@@ -155,11 +124,11 @@ impl Palette {
             .fill(self.surface)
             .stroke(Stroke::new(1.0_f32, self.border))
             .rounding(Rounding::same(14.0))
-            .inner_margin(Margin::same(14.0))
+            .inner_margin(Margin::same(15.0))
     }
 
     fn card(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
-        let inner_w = (ui.available_width() - 30.0).max(160.0);
+        let inner_w = (ui.available_width() - 32.0).max(160.0);
         self.card_frame().show(ui, |ui| {
             ui.set_width(inner_w);
             ui.set_max_width(inner_w);
@@ -168,12 +137,12 @@ impl Palette {
     }
 
     fn accent_card(self, ui: &mut Ui, accent: Color32, add_contents: impl FnOnce(&mut Ui)) {
-        let inner_w = (ui.available_width() - 30.4).max(160.0);
+        let inner_w = (ui.available_width() - 32.4).max(160.0);
         Frame::default()
             .fill(self.surface)
-            .stroke(Stroke::new(1.1_f32, accent.gamma_multiply(0.5)))
+            .stroke(Stroke::new(1.1_f32, accent.gamma_multiply(0.55)))
             .rounding(Rounding::same(14.0))
-            .inner_margin(Margin::same(14.0))
+            .inner_margin(Margin::same(15.0))
             .show(ui, |ui| {
                 ui.set_width(inner_w);
                 ui.set_max_width(inner_w);
@@ -182,7 +151,7 @@ impl Palette {
     }
 
     fn section_header(self, ui: &mut Ui, title: &str, subtitle: Option<&str>) {
-        ui.add_space(8.0);
+        ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(title)
@@ -202,21 +171,13 @@ impl Palette {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let (dot_r, _) = ui.allocate_exact_size(Vec2::new(6.0, 12.0), Sense::hover());
-            ui.painter().circle_filled(dot_r.center(), 2.5, self.red);
-            ui.label(
-                RichText::new(text)
-                    .size(11.0)
-                    .strong()
-                    .color(self.muted),
-            );
+            ui.painter().circle_filled(dot_r.center(), 2.4, self.red);
+            ui.label(RichText::new(text).size(11.0).strong().color(self.muted));
         });
     }
 
-    fn pill_badge(self, ui: &mut Ui, text: &str, color: Color32) {
-        self.pill_badge_icon(ui, None, text, color);
-    }
-
-    fn pill_badge_icon(self, ui: &mut Ui, icon: Option<Icon>, text: &str, color: Color32) {
+    /// Hanko seal-style badge.
+    fn hanko_badge(self, ui: &mut Ui, text: &str, color: Color32) {
         let is_neutral = color == self.muted || color == self.ink_mid;
         let fill = if is_neutral {
             self.surface_alt
@@ -239,25 +200,144 @@ impl Palette {
             .rounding(Rounding::same(5.0))
             .inner_margin(Margin::symmetric(7.0, 2.5))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    if let Some(ic) = icon {
-                        let (r, _) =
-                            ui.allocate_exact_size(Vec2::new(13.0, 13.0), Sense::hover());
-                        Self::paint_icon(ui.painter(), ic, r.center(), 0.78, fg);
-                    }
-                    ui.label(RichText::new(text).size(11.0).strong().color(fg));
-                });
+                ui.label(RichText::new(text).size(11.0).strong().color(fg));
             });
     }
 
-    /// Strict 2-column row that divides `ui.available_width()` evenly so neither side overflows.
-    fn two_col_row(
-        ui: &mut Ui,
-        left: impl FnOnce(&mut Ui),
-        right: impl FnOnce(&mut Ui),
-    ) {
-        let gap = 8.0;
+    /// Clean typographic button without clunky iconography.
+    fn wabi_button(self, ui: &mut Ui, label: &str, style: BtnStyle) -> egui::Response {
+        let (fg, base_bg, hover_bg, border_col) = match style {
+            BtnStyle::PrimaryRed => (
+                Color32::from_rgb(250, 248, 244),
+                self.red,
+                self.red.gamma_multiply(0.86),
+                self.red,
+            ),
+            BtnStyle::InkSolid => (
+                self.bg,
+                self.text,
+                self.text.gamma_multiply(0.86),
+                self.text,
+            ),
+            BtnStyle::Subtle => (
+                self.text,
+                self.surface_alt,
+                self.text.gamma_multiply(0.10),
+                self.border,
+            ),
+            BtnStyle::Danger => (
+                self.red,
+                self.red.gamma_multiply(0.10),
+                self.red.gamma_multiply(0.22),
+                self.red.gamma_multiply(0.55),
+            ),
+        };
+        let galley =
+            ui.painter()
+                .layout_no_wrap(label.to_string(), FontId::proportional(13.0), fg);
+        let size = Vec2::new(galley.size().x + 24.0, 34.0);
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        let bg = if resp.is_pointer_button_down_on() || resp.hovered() {
+            hover_bg
+        } else {
+            base_bg
+        };
+        ui.painter().rect_filled(rect, Rounding::same(8.0), bg);
+        ui.painter()
+            .rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.0_f32, border_col));
+        let text_pos = egui::pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        ui.painter().galley(text_pos, galley, fg);
+        resp
+    }
+
+    fn paint_arrow_right(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+        let stroke = Stroke::new(1.6_f32, color);
+        painter.line_segment(
+            [
+                egui::pos2(center.x - 5.0, center.y),
+                egui::pos2(center.x + 4.5, center.y),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                egui::pos2(center.x + 1.5, center.y - 3.2),
+                egui::pos2(center.x + 5.0, center.y),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                egui::pos2(center.x + 1.5, center.y + 3.2),
+                egui::pos2(center.x + 5.0, center.y),
+            ],
+            stroke,
+        );
+    }
+
+    fn paint_x_mark(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color32) {
+        let stroke = Stroke::new(1.5_f32, color);
+        painter.line_segment(
+            [
+                egui::pos2(center.x - radius, center.y - radius),
+                egui::pos2(center.x + radius, center.y + radius),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                egui::pos2(center.x - radius, center.y + radius),
+                egui::pos2(center.x + radius, center.y - radius),
+            ],
+            stroke,
+        );
+    }
+
+    fn delete_x_button(self, ui: &mut Ui) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+        let bg = if resp.is_pointer_button_down_on() || resp.hovered() {
+            self.red.gamma_multiply(0.18)
+        } else {
+            self.surface_alt
+        };
+        let fg = if resp.hovered() { self.red } else { self.muted };
+        ui.painter().rect_filled(rect, Rounding::same(7.0), bg);
+        ui.painter()
+            .rect_stroke(rect, Rounding::same(7.0), Stroke::new(1.0_f32, self.border));
+        Self::paint_x_mark(ui.painter(), rect.center(), 4.2, fg);
+        resp
+    }
+
+    fn wabi_link_button(self, ui: &mut Ui, label: &str) -> egui::Response {
+        let galley =
+            ui.painter()
+                .layout_no_wrap(label.to_string(), FontId::proportional(12.5), self.text);
+        let size = Vec2::new(galley.size().x + 34.0, 31.0);
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        let bg = if resp.is_pointer_button_down_on() || resp.hovered() {
+            self.text.gamma_multiply(0.08)
+        } else {
+            self.surface_alt
+        };
+        ui.painter().rect_filled(rect, Rounding::same(8.0), bg);
+        ui.painter()
+            .rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.0_f32, self.border));
+        let text_pos = egui::pos2(
+            rect.min.x + 11.0,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        let arrow_center = egui::pos2(rect.max.x - 13.0, rect.center().y);
+        ui.painter().galley(text_pos, galley, self.text);
+        Self::paint_arrow_right(ui.painter(), arrow_center, self.red);
+        resp
+    }
+
+    /// Strict 2-column top-aligned row without vertical stagger.
+    fn two_col_row(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
+        let gap = 10.0;
         let full_w = ui.available_width();
         let col_w = ((full_w - gap) * 0.5).floor().max(80.0);
         ui.horizontal_top(|ui| {
@@ -283,40 +363,94 @@ impl Palette {
         });
     }
 
-    /// Subtle rounded inner metric tile sized strictly to its parent column.
-    fn kpi_tile(
-        self,
-        ui: &mut Ui,
-        label: &str,
-        value: &str,
-        badge: Option<(&str, Color32)>,
-    ) {
-        let inner_w = (ui.available_width() - 22.0).max(60.0);
-        Frame::default()
-            .fill(self.surface_alt)
-            .stroke(Stroke::new(1.0_f32, self.border_subtle))
-            .rounding(Rounding::same(10.0))
-            .inner_margin(Margin::symmetric(10.0, 8.0))
-            .show(ui, |ui| {
-                ui.set_width(inner_w);
-                ui.set_max_width(inner_w);
-                ui.add(
-                    egui::Label::new(RichText::new(label).size(11.0).color(self.muted)).wrap(),
+    /// Calm de-boxed 2-column split with a crisp 1px vertical hairline divider down the center.
+    fn hairline_v_split(self, ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
+        let gap = 18.0;
+        let full_w = ui.available_width();
+        let col_w = ((full_w - gap) * 0.5).floor().max(76.0);
+        let resp = ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.allocate_ui_with_layout(
+                Vec2::new(col_w, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(col_w);
+                    ui.set_max_width(col_w);
+                    left(ui);
+                },
+            );
+            ui.allocate_ui_with_layout(
+                Vec2::new(col_w, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(col_w);
+                    ui.set_max_width(col_w);
+                    right(ui);
+                },
+            );
+        });
+        let div_x = resp.response.rect.min.x + col_w + gap * 0.5;
+        let top_y = resp.response.rect.min.y + 2.0;
+        let bot_y = resp.response.rect.max.y - 2.0;
+        if bot_y > top_y + 4.0 {
+            ui.painter().line_segment(
+                [egui::pos2(div_x, top_y), egui::pos2(div_x, bot_y)],
+                Stroke::new(1.0_f32, self.border_subtle),
+            );
+        }
+    }
+
+    /// Minimalist 3-column hairline-divided row for secondary metrics (Water | BMR | Metabolic Age).
+    fn hairline_three_col(self, ui: &mut Ui, items: [(&str, &str, &str, Color32); 3]) {
+        let full_w = ui.available_width().max(160.0);
+        let gap = 10.0;
+        let col_w = ((full_w - gap * 2.0) / 3.0).floor().max(48.0);
+        let resp = ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (lbl, val, sub, val_col) in items {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(col_w, 0.0),
+                    Layout::top_down(Align::Center),
+                    |ui| {
+                        ui.set_width(col_w);
+                        ui.set_max_width(col_w);
+                        ui.label(RichText::new(lbl).size(11.0).color(self.muted));
+                        ui.label(
+                            RichText::new(val)
+                                .font(FontId::proportional(15.5))
+                                .strong()
+                                .color(val_col),
+                        );
+                        if !sub.is_empty() {
+                            ui.label(RichText::new(sub).size(10.5).color(self.muted));
+                        }
+                    },
                 );
-                ui.add_space(2.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.label(
-                        RichText::new(value)
-                            .font(FontId::proportional(16.5))
-                            .strong()
-                            .color(self.text),
-                    );
-                    if let Some((b_txt, b_col)) = badge {
-                        ui.label(RichText::new(b_txt).size(11.0).strong().color(b_col));
-                    }
-                });
-            });
+            }
+        });
+        let r = resp.response.rect;
+        for idx in 1..=2 {
+            let dx = r.min.x + (idx as f32) * col_w + (idx as f32 - 0.5) * gap;
+            ui.painter().line_segment(
+                [egui::pos2(dx, r.min.y + 3.0), egui::pos2(dx, r.max.y - 3.0)],
+                Stroke::new(1.0_f32, self.border_subtle),
+            );
+        }
+    }
+
+    /// Clean inline metric block inside `hairline_v_split` (zero inner box borders).
+    fn inline_stat(self, ui: &mut Ui, label: &str, value: &str, sub: Option<(&str, Color32)>) {
+        ui.label(RichText::new(label).size(11.5).color(self.muted));
+        ui.add_space(1.0);
+        ui.label(
+            RichText::new(value)
+                .font(FontId::proportional(19.0))
+                .strong()
+                .color(self.text),
+        );
+        if let Some((s, col)) = sub {
+            ui.add(egui::Label::new(RichText::new(s).size(11.0).color(col)).wrap());
+        }
     }
 
     /// Monochrome high-contrast segmented selector: strong ink pill on active state.
@@ -330,7 +464,7 @@ impl Palette {
         Frame::default()
             .fill(self.surface_alt)
             .stroke(Stroke::new(1.0_f32, self.border))
-            .rounding(Rounding::same(10.0))
+            .rounding(Rounding::same(9.0))
             .inner_margin(Margin::same(3.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -343,15 +477,15 @@ impl Palette {
                             FontId::proportional(12.5),
                             fg,
                         );
-                        let size = Vec2::new(galley.size().x + 20.0, 28.0);
+                        let size = Vec2::new(galley.size().x + 20.0, 27.0);
                         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
                         if selected {
                             ui.painter()
-                                .rect_filled(rect, Rounding::same(7.0), self.text);
+                                .rect_filled(rect, Rounding::same(6.5), self.text);
                         } else if resp.hovered() {
                             ui.painter().rect_filled(
                                 rect,
-                                Rounding::same(7.0),
+                                Rounding::same(6.5),
                                 self.text.gamma_multiply(0.10),
                             );
                         }
@@ -377,9 +511,9 @@ impl Palette {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     let (dot_rect, _) =
-                        ui.allocate_exact_size(Vec2::new(10.0, 14.0), Sense::hover());
+                        ui.allocate_exact_size(Vec2::new(9.0, 14.0), Sense::hover());
                     ui.painter().rect_filled(
-                        egui::Rect::from_center_size(dot_rect.center(), Vec2::splat(7.5)),
+                        egui::Rect::from_center_size(dot_rect.center(), Vec2::splat(7.0)),
                         Rounding::same(2.0),
                         *col,
                     );
@@ -391,10 +525,10 @@ impl Palette {
 
     fn sleep_stage_bar(self, ui: &mut Ui, b: &SleepBreakdown) {
         let total = (b.deep_min + b.rem_min + b.light_min + b.awake_min).max(1.0);
-        let desired = Vec2::new(ui.available_width().max(80.0), 12.0);
+        let desired = Vec2::new(ui.available_width().max(80.0), 10.0);
         let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
         let painter = ui.painter();
-        painter.rect_filled(rect, Rounding::same(4.0), self.track);
+        painter.rect_filled(rect, Rounding::same(3.5), self.track);
 
         let segments = [
             (b.deep_min, self.sleep_deep, false),
@@ -413,11 +547,11 @@ impl Palette {
                     egui::pos2(x, rect.min.y),
                     egui::pos2(x_end, rect.max.y),
                 );
-                painter.rect_filled(seg_rect, Rounding::same(3.0), col);
+                painter.rect_filled(seg_rect, Rounding::same(2.5), col);
                 if stroke_border {
                     painter.rect_stroke(
                         seg_rect,
-                        Rounding::same(3.0),
+                        Rounding::same(2.5),
                         Stroke::new(0.8_f32, self.border),
                     );
                 }
@@ -441,17 +575,35 @@ impl Palette {
         );
     }
 
+    fn draw_polyline(painter: &egui::Painter, pts: &[egui::Pos2], stroke: Stroke) {
+        for pair in pts.windows(2) {
+            painter.line_segment([pair[0], pair[1]], stroke);
+        }
+    }
+
+    fn draw_dashed_hline(
+        painter: &egui::Painter,
+        x0: f32,
+        x1: f32,
+        y: f32,
+        stroke: Stroke,
+        dash: f32,
+        gap: f32,
+    ) {
+        let mut x = x0;
+        while x < x1 {
+            let seg_end = (x + dash).min(x1);
+            painter.line_segment([egui::pos2(x, y), egui::pos2(seg_end, y)], stroke);
+            x += dash + gap;
+        }
+    }
+
     /// Wabi-Sabi brand emblem: minimal rounded seal with an open Ensō brush arc + Shu-iro dot.
     fn paint_enso_brand_mark(painter: &egui::Painter, rect: egui::Rect, pal: Palette) {
         painter.rect_filled(rect, Rounding::same(6.0), pal.surface_alt);
-        painter.rect_stroke(
-            rect,
-            Rounding::same(6.0),
-            Stroke::new(1.0_f32, pal.border),
-        );
+        painter.rect_stroke(rect, Rounding::same(6.0), Stroke::new(1.0_f32, pal.border));
         let center = rect.center();
         let r = rect.width().min(rect.height()) * 0.31;
-        // Open gap on bottom-right (around 45 deg = PI/4): sweep from 78 deg to 372 deg
         let start = 78.0_f32.to_radians();
         let span = 294.0_f32.to_radians();
         let pts: Vec<egui::Pos2> = (0..=24)
@@ -460,7 +612,7 @@ impl Palette {
                 egui::pos2(center.x + a.cos() * r, center.y + a.sin() * r)
             })
             .collect();
-        Self::draw_polyline(painter, &pts, Stroke::new(2.2_f32, pal.text), false);
+        Self::draw_polyline(painter, &pts, Stroke::new(2.2_f32, pal.text));
         let dot_ang = 45.0_f32.to_radians();
         painter.circle_filled(
             egui::pos2(center.x + dot_ang.cos() * r, center.y + dot_ang.sin() * r),
@@ -482,7 +634,6 @@ impl Palette {
         let painter = ui.painter();
         let center = rect.center();
 
-        // Outer hairline dotted guide strictly within rect
         let r_outer = diameter * 0.5 - 2.5;
         for k in 0..32 {
             let a = (k as f32 / 32.0) * std::f32::consts::TAU;
@@ -508,7 +659,7 @@ impl Palette {
             painter.circle_filled(first, stroke_w * 0.5, self.track);
             painter.circle_filled(last, stroke_w * 0.5, self.track);
         }
-        Self::draw_polyline(painter, &track_pts, Stroke::new(stroke_w, self.track), false);
+        Self::draw_polyline(painter, &track_pts, Stroke::new(stroke_w, self.track));
 
         let clamped = ratio.clamp(0.0, 1.0);
         if clamped > 0.005 {
@@ -523,7 +674,7 @@ impl Palette {
             if let Some(&first) = fill_pts.first() {
                 painter.circle_filled(first, stroke_w * 0.5, self.text);
             }
-            Self::draw_polyline(painter, &fill_pts, Stroke::new(stroke_w, self.text), false);
+            Self::draw_polyline(painter, &fill_pts, Stroke::new(stroke_w, self.text));
             if let Some(&tip) = fill_pts.last() {
                 painter.circle_filled(tip, 5.2_f32, self.surface);
                 painter.circle_filled(tip, 3.8_f32, self.red);
@@ -558,7 +709,7 @@ impl Palette {
         let w = ui.available_width().max(40.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, height), Sense::hover());
         let painter = ui.painter();
-        let inner = rect.shrink2(Vec2::new(3.0, 4.0));
+        let inner = rect.shrink2(Vec2::new(4.0, 5.0));
 
         painter.line_segment(
             [
@@ -574,7 +725,7 @@ impl Palette {
         if values.len() == 1 {
             let pt = inner.center();
             let col = if highlight_red { self.red } else { self.text };
-            painter.circle_filled(pt, 3.0_f32, col);
+            painter.circle_filled(pt, 3.2_f32, col);
             return;
         }
 
@@ -602,15 +753,14 @@ impl Palette {
             })
             .collect();
 
-        Self::draw_polyline(painter, &pts, Stroke::new(1.8_f32, self.ink_mid), false);
+        Self::draw_polyline(painter, &pts, Stroke::new(1.8_f32, self.ink_mid));
         if let Some(&last) = pts.last() {
             let col = if highlight_red { self.red } else { self.text };
-            painter.circle_filled(last, 4.5_f32, self.surface_alt);
+            painter.circle_filled(last, 4.5_f32, self.surface);
             painter.circle_filled(last, 3.0_f32, col);
         }
     }
 
-    /// Maps a value across 4 clinical zones [lo..b1, b1..b2, b2..b3, b3..hi] onto [0.0..1.0].
     fn piecewise_4zone_norm(
         val: f32,
         b1: f32,
@@ -659,11 +809,14 @@ impl Palette {
                 egui::pos2(x0, bar_top),
                 egui::pos2(x1, bar_top + bar_h),
             );
-            let col = if i == optimal_idx { self.text } else { self.track };
+            let col = if i == optimal_idx {
+                self.text
+            } else {
+                self.track
+            };
             painter.rect_filled(seg_rect, Rounding::same(2.0), col);
         }
 
-        // 5 vertical hairline graduation ticks
         for i in 0..=4 {
             let tx = (rect.min.x + (i as f32 / 4.0) * rect.width())
                 .clamp(rect.min.x + 0.5, rect.max.x - 0.5);
@@ -739,7 +892,7 @@ impl Palette {
                         egui::pos2(center.x + a.cos() * r, center.y + a.sin() * r)
                     })
                     .collect();
-                Self::draw_polyline(painter, &pts, Stroke::new(stroke_w, col), false);
+                Self::draw_polyline(painter, &pts, Stroke::new(stroke_w, col));
             }
             ang += full_span;
         }
@@ -764,733 +917,468 @@ impl Palette {
         painter.galley(sub_pos, sub_galley, self.muted);
     }
 
-    /// Interactive readout bar directly below a chart showing the selected data point.
+    fn update_rect_touch_index(
+        ui: &Ui,
+        rect: egui::Rect,
+        resp: &egui::Response,
+        x_min: f32,
+        x_max: f32,
+        len: usize,
+        selected: &mut Option<usize>,
+    ) -> usize {
+        if len == 0 {
+            return 0;
+        }
+        let span = (x_max - x_min).max(1.0);
+        let active = resp.clicked()
+            || resp.dragged()
+            || (ui.ctx().input(|i| i.pointer.any_down())
+                && ui
+                    .ctx()
+                    .pointer_latest_pos()
+                    .is_some_and(|p| rect.contains(p)));
+        if active {
+            if let Some(pos) = resp.interact_pointer_pos().or_else(|| ui.ctx().pointer_latest_pos()) {
+                let t = ((pos.x - x_min) / span).clamp(0.0, 0.9999);
+                let idx = (t * len as f32).floor() as usize;
+                let idx = idx.min(len - 1);
+                if *selected != Some(idx) {
+                    *selected = Some(idx);
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+        selected.map(|i| i.min(len - 1)).unwrap_or(len - 1)
+    }
+
+    /// Bespoke Wabi-Sabi Sleep Architecture stacked column chart (Deep / REM / Light) with Shu-iro selection outline.
+    fn wabi_sleep_stacked_chart(
+        self,
+        ui: &mut Ui,
+        nights: &[SleepSession],
+        selected: &mut Option<usize>,
+    ) -> usize {
+        if nights.is_empty() {
+            return 0;
+        }
+        let w = ui.available_width().max(120.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 154.0), Sense::click_and_drag());
+        let painter = ui.painter();
+
+        let pad_x = 8.0_f32;
+        let pad_right = 26.0_f32;
+        let pad_top = 14.0_f32;
+        let pad_bot = 24.0_f32;
+        let chart_l = rect.min.x + pad_x;
+        let chart_r = (rect.max.x - pad_right).max(chart_l + 40.0);
+        let chart_t = rect.min.y + pad_top;
+        let chart_b = rect.max.y - pad_bot;
+        let chart_h = (chart_b - chart_t).max(40.0);
+
+        let active_idx = Self::update_rect_touch_index(
+            ui,
+            rect,
+            &resp,
+            chart_l,
+            chart_r,
+            nights.len(),
+            selected,
+        );
+
+        // Find max scale (at least 9.5h)
+        let max_hrs = nights
+            .iter()
+            .map(|s| s.breakdown().asleep_min / 60.0)
+            .fold(9.2_f64, f64::max)
+            .ceil()
+            .max(9.5);
+
+        // Baseline hairline & 7h dashed target hairline
+        painter.line_segment(
+            [egui::pos2(chart_l, chart_b), egui::pos2(chart_r, chart_b)],
+            Stroke::new(1.0_f32, self.border),
+        );
+        let target_y = chart_b - ((7.0 / max_hrs) as f32) * chart_h;
+        Self::draw_dashed_hline(
+            painter,
+            chart_l,
+            chart_r,
+            target_y,
+            Stroke::new(1.0_f32, self.red.gamma_multiply(0.35)),
+            4.0,
+            4.0,
+        );
+        let tgt_galley = painter.layout_no_wrap(
+            "7h".to_string(),
+            FontId::proportional(10.0),
+            self.muted,
+        );
+        painter.galley(
+            egui::pos2(
+                chart_r + 4.0,
+                (target_y - tgt_galley.size().y * 0.5)
+                    .clamp(rect.min.y, (chart_b - tgt_galley.size().y).max(rect.min.y)),
+            ),
+            tgt_galley,
+            self.muted,
+        );
+
+        let n = nights.len();
+        let slot_w = (chart_r - chart_l) / n as f32;
+        let col_w = (slot_w * 0.58).clamp(8.0, 24.0);
+
+        for (i, s) in nights.iter().enumerate() {
+            let b = s.breakdown();
+            let asleep_h = b.asleep_min / 60.0;
+            let total_px = ((asleep_h / max_hrs) as f32 * chart_h).clamp(2.0, chart_h);
+            let is_sel = i == active_idx;
+            let cx = chart_l + (i as f32 + 0.5) * slot_w;
+            let x0 = cx - col_w * 0.5;
+            let x1 = cx + col_w * 0.5;
+            let col_top = chart_b - total_px;
+
+            let stage_sum = (b.deep_min + b.rem_min + b.light_min).max(1.0);
+            let deep_px = (b.deep_min / stage_sum) as f32 * total_px;
+            let rem_px = (b.rem_min / stage_sum) as f32 * total_px;
+            let light_px = (total_px - deep_px - rem_px).max(0.0);
+
+            let alpha = if is_sel { 1.0_f32 } else { 0.72_f32 };
+            let mut cur_b = chart_b;
+            for (seg_h, base_col) in [
+                (deep_px, self.sleep_deep),
+                (rem_px, self.sleep_rem),
+                (light_px, self.sleep_light),
+            ] {
+                if seg_h >= 1.0 {
+                    let seg_t = (cur_b - seg_h).max(col_top);
+                    painter.rect_filled(
+                        egui::Rect::from_min_max(egui::pos2(x0, seg_t), egui::pos2(x1, cur_b)),
+                        Rounding::same(1.5),
+                        base_col.gamma_multiply(alpha),
+                    );
+                    cur_b = seg_t;
+                }
+            }
+
+            if is_sel {
+                let outline = egui::Rect::from_min_max(
+                    egui::pos2(x0 - 2.0, col_top - 2.0),
+                    egui::pos2(x1 + 2.0, chart_b + 1.0),
+                );
+                painter.rect_stroke(
+                    outline,
+                    Rounding::same(3.0),
+                    Stroke::new(1.5_f32, self.red),
+                );
+            }
+
+            let wd = Self::weekday_initial(s.date);
+            let lbl_col = if is_sel { self.red } else { self.muted };
+            let lbl = painter.layout_no_wrap(wd.to_string(), FontId::proportional(11.0), lbl_col);
+            let lx = (cx - lbl.size().x * 0.5)
+                .clamp(rect.min.x, (rect.max.x - lbl.size().x).max(rect.min.x));
+            painter.galley(egui::pos2(lx, chart_b + 5.0), lbl, lbl_col);
+        }
+
+        active_idx
+    }
+
+    /// Bespoke Wabi-Sabi Daily Steps column chart with 10k target hairline & Shu-iro selection cap.
+    fn wabi_steps_column_chart(
+        self,
+        ui: &mut Ui,
+        days: &[DayMetrics],
+        selected: &mut Option<usize>,
+    ) -> usize {
+        if days.is_empty() {
+            return 0;
+        }
+        let w = ui.available_width().max(120.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 152.0), Sense::click_and_drag());
+        let painter = ui.painter();
+
+        let pad_x = 8.0_f32;
+        let pad_right = 28.0_f32;
+        let pad_top = 14.0_f32;
+        let pad_bot = 24.0_f32;
+        let chart_l = rect.min.x + pad_x;
+        let chart_r = (rect.max.x - pad_right).max(chart_l + 40.0);
+        let chart_t = rect.min.y + pad_top;
+        let chart_b = rect.max.y - pad_bot;
+        let chart_h = (chart_b - chart_t).max(40.0);
+
+        let active_idx = Self::update_rect_touch_index(
+            ui,
+            rect,
+            &resp,
+            chart_l,
+            chart_r,
+            days.len(),
+            selected,
+        );
+
+        let max_steps = days
+            .iter()
+            .filter_map(|d| d.steps)
+            .map(|s| s as f64)
+            .fold(11_500.0_f64, f64::max)
+            .max(10_500.0);
+
+        painter.line_segment(
+            [egui::pos2(chart_l, chart_b), egui::pos2(chart_r, chart_b)],
+            Stroke::new(1.0_f32, self.border),
+        );
+
+        let goal_y = chart_b - ((10_000.0 / max_steps) as f32) * chart_h;
+        Self::draw_dashed_hline(
+            painter,
+            chart_l,
+            chart_r,
+            goal_y,
+            Stroke::new(1.0_f32, self.red.gamma_multiply(0.4)),
+            4.0,
+            4.0,
+        );
+        let g_galley = painter.layout_no_wrap(
+            "10k".to_string(),
+            FontId::proportional(10.0),
+            self.muted,
+        );
+        painter.galley(
+            egui::pos2(
+                chart_r + 4.0,
+                (goal_y - g_galley.size().y * 0.5)
+                    .clamp(rect.min.y, (chart_b - g_galley.size().y).max(rect.min.y)),
+            ),
+            g_galley,
+            self.muted,
+        );
+
+        let n = days.len();
+        let slot_w = (chart_r - chart_l) / n as f32;
+        let col_w = (slot_w * 0.58).clamp(7.0, 20.0);
+
+        for (i, d) in days.iter().enumerate() {
+            let steps = d.steps.unwrap_or(0) as f64;
+            let bar_h = ((steps / max_steps) as f32 * chart_h).clamp(2.0, chart_h);
+            let is_sel = i == active_idx;
+            let cx = chart_l + (i as f32 + 0.5) * slot_w;
+            let x0 = cx - col_w * 0.5;
+            let x1 = cx + col_w * 0.5;
+            let bar_t = chart_b - bar_h;
+
+            let base_col = if steps >= 10_000.0 {
+                self.text
+            } else if steps >= 7_500.0 {
+                self.ink_mid
+            } else {
+                self.track
+            };
+            let fill = if is_sel {
+                base_col
+            } else {
+                base_col.gamma_multiply(0.82)
+            };
+            painter.rect_filled(
+                egui::Rect::from_min_max(egui::pos2(x0, bar_t), egui::pos2(x1, chart_b)),
+                Rounding::same(2.5),
+                fill,
+            );
+            if is_sel {
+                let cap_b = (bar_t + 4.0).min(chart_b);
+                painter.rect_filled(
+                    egui::Rect::from_min_max(egui::pos2(x0, bar_t), egui::pos2(x1, cap_b)),
+                    Rounding::same(2.0),
+                    self.red,
+                );
+                let outline = egui::Rect::from_min_max(
+                    egui::pos2(x0 - 2.0, bar_t - 2.0),
+                    egui::pos2(x1 + 2.0, chart_b + 1.0),
+                );
+                painter.rect_stroke(outline, Rounding::same(3.0), Stroke::new(1.3_f32, self.red));
+            }
+
+            let wd = Self::weekday_initial(d.date);
+            let lbl_col = if is_sel { self.red } else { self.muted };
+            let lbl = painter.layout_no_wrap(wd.to_string(), FontId::proportional(10.5), lbl_col);
+            let lx = (cx - lbl.size().x * 0.5)
+                .clamp(rect.min.x, (rect.max.x - lbl.size().x).max(rect.min.x));
+            painter.galley(egui::pos2(lx, chart_b + 5.0), lbl, lbl_col);
+        }
+
+        active_idx
+    }
+
+    /// Bespoke Wabi-Sabi touch-scrubbable trend line chart (used for Resting HR, HRV, Weight, Body Fat).
+    fn wabi_trend_line_chart(
+        self,
+        ui: &mut Ui,
+        points: &[(String, f64)],
+        decimals: usize,
+        selected: &mut Option<usize>,
+    ) -> usize {
+        if points.is_empty() {
+            return 0;
+        }
+        let w = ui.available_width().max(120.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 154.0), Sense::click_and_drag());
+        let painter = ui.painter();
+
+        let chart_l = rect.min.x + 8.0;
+        let chart_r = (rect.max.x - 42.0).max(chart_l + 60.0);
+        let chart_t = rect.min.y + 12.0;
+        let chart_b = rect.max.y - 22.0;
+        let chart_w = (chart_r - chart_l).max(20.0);
+        let chart_h = (chart_b - chart_t).max(30.0);
+
+        let active_idx = Self::update_rect_touch_index(
+            ui,
+            rect,
+            &resp,
+            chart_l,
+            chart_r,
+            points.len(),
+            selected,
+        );
+
+        let mut vmin = f64::INFINITY;
+        let mut vmax = f64::NEG_INFINITY;
+        for (_, v) in points {
+            vmin = vmin.min(*v);
+            vmax = vmax.max(*v);
+        }
+        if (vmax - vmin).abs() < 0.2 {
+            vmin -= 1.0;
+            vmax += 1.0;
+        } else {
+            let pad = (vmax - vmin) * 0.12;
+            vmin -= pad;
+            vmax += pad;
+        }
+        let span = (vmax - vmin).max(1e-3);
+
+        // 3 horizontal guide hairlines + right-aligned scale labels strictly inside rect
+        for (k, val) in [
+            (0.0_f32, vmax),
+            (0.5_f32, (vmax + vmin) * 0.5),
+            (1.0_f32, vmin),
+        ] {
+            let gy = chart_t + k * chart_h;
+            painter.line_segment(
+                [egui::pos2(chart_l, gy), egui::pos2(chart_r, gy)],
+                Stroke::new(1.0_f32, self.border_subtle),
+            );
+            let txt = format!("{val:.decimals$}");
+            let galley = painter.layout_no_wrap(txt, FontId::proportional(10.0), self.muted);
+            let gx = (rect.max.x - galley.size().x - 2.0).max(chart_r + 3.0);
+            let gy_txt = (gy - galley.size().y * 0.5)
+                .clamp(rect.min.y, (rect.max.y - galley.size().y).max(rect.min.y));
+            painter.galley(egui::pos2(gx, gy_txt), galley, self.muted);
+        }
+
+        let n = points.len();
+        let coords: Vec<egui::Pos2> = points
+            .iter()
+            .enumerate()
+            .map(|(i, (_, v))| {
+                let tx = if n == 1 {
+                    0.5
+                } else {
+                    i as f32 / (n - 1) as f32
+                };
+                let ty = ((v - vmin) / span) as f32;
+                egui::pos2(chart_l + tx * chart_w, chart_b - ty * chart_h)
+            })
+            .collect();
+
+        if coords.len() >= 2 {
+            Self::draw_polyline(painter, &coords, Stroke::new(2.0_f32, self.text));
+        }
+        for (i, &pt) in coords.iter().enumerate() {
+            if i != active_idx {
+                painter.circle_filled(pt, 2.3_f32, self.ink_mid);
+            }
+        }
+
+        if let Some(&sel_pt) = coords.get(active_idx) {
+            painter.line_segment(
+                [egui::pos2(sel_pt.x, chart_t), egui::pos2(sel_pt.x, chart_b)],
+                Stroke::new(1.0_f32, self.red.gamma_multiply(0.45)),
+            );
+            painter.circle_filled(sel_pt, 5.6_f32, self.surface);
+            painter.circle_filled(sel_pt, 3.8_f32, self.red);
+        }
+
+        // Start, mid, end date captions strictly inside [chart_l..chart_r]
+        let lbl_y = chart_b + 5.0;
+        let indices: Vec<usize> = if n <= 1 {
+            vec![0]
+        } else if n == 2 {
+            vec![0, 1]
+        } else {
+            vec![0, n / 2, n - 1]
+        };
+        for idx in indices {
+            let (lbl_txt, _) = &points[idx];
+            let galley =
+                painter.layout_no_wrap(lbl_txt.clone(), FontId::proportional(10.0), self.muted);
+            let px = coords[idx].x;
+            let raw_x = if idx == 0 {
+                chart_l
+            } else if idx == n - 1 {
+                chart_r - galley.size().x
+            } else {
+                px - galley.size().x * 0.5
+            };
+            let x = raw_x.clamp(chart_l, (chart_r - galley.size().x).max(chart_l));
+            painter.galley(egui::pos2(x, lbl_y), galley, self.muted);
+        }
+
+        active_idx
+    }
+
+    /// Minimalist readout strip below a custom chart.
     fn chart_readout_bar(self, ui: &mut Ui, date_label: &str, primary_val: &str, details: &str) {
         let inner_w = (ui.available_width() - 26.0).max(120.0);
         Frame::default()
             .fill(self.surface_alt)
             .stroke(Stroke::new(1.0_f32, self.border))
-            .rounding(Rounding::same(10.0))
-            .inner_margin(Margin::symmetric(12.0, 9.0))
+            .rounding(Rounding::same(9.0))
+            .inner_margin(Margin::symmetric(12.0, 8.0))
             .show(ui, |ui| {
                 ui.set_width(inner_w);
                 ui.set_max_width(inner_w);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    let (cal_rect, _) =
-                        ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
-                    Self::paint_icon(ui.painter(), Icon::Calendar, cal_rect.center(), 0.9, self.muted);
                     ui.label(
                         RichText::new(date_label)
-                            .size(12.5)
+                            .size(12.0)
                             .strong()
                             .color(self.ink_mid),
                     );
-                    ui.label(
-                        RichText::new("•")
-                            .size(12.0)
-                            .color(self.muted),
-                    );
+                    ui.label(RichText::new("•").size(11.5).color(self.muted));
                     ui.label(
                         RichText::new(primary_val)
-                            .size(14.5)
+                            .size(14.0)
                             .strong()
                             .color(self.red),
                     );
                 });
                 if !details.is_empty() {
                     ui.add_space(2.0);
-                    ui.add(egui::Label::new(RichText::new(details).size(12.0).color(self.text)).wrap());
+                    ui.add(
+                        egui::Label::new(RichText::new(details).size(11.5).color(self.text)).wrap(),
+                    );
                 }
             });
     }
 
-    fn paint_arrow_right(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
-        let stroke = Stroke::new(1.7_f32, color);
-        painter.line_segment(
-            [
-                egui::pos2(center.x - 5.5, center.y),
-                egui::pos2(center.x + 5.0, center.y),
-            ],
-            stroke,
-        );
-        painter.line_segment(
-            [
-                egui::pos2(center.x + 1.5, center.y - 3.5),
-                egui::pos2(center.x + 5.5, center.y),
-            ],
-            stroke,
-        );
-        painter.line_segment(
-            [
-                egui::pos2(center.x + 1.5, center.y + 3.5),
-                egui::pos2(center.x + 5.5, center.y),
-            ],
-            stroke,
-        );
-    }
-
-    fn arrow_link_button(self, ui: &mut Ui, label: &str) -> egui::Response {
-        let galley = ui.painter().layout_no_wrap(
-            label.to_string(),
-            FontId::proportional(13.0),
-            self.text,
-        );
-        let size = Vec2::new(galley.size().x + 36.0, 32.0);
-        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-        let bg = if resp.is_pointer_button_down_on() || resp.hovered() {
-            self.text.gamma_multiply(0.10)
-        } else {
-            self.surface_alt
-        };
-        ui.painter().rect_filled(rect, Rounding::same(9.0), bg);
-        ui.painter().rect_stroke(
-            rect,
-            Rounding::same(9.0),
-            Stroke::new(1.0_f32, self.border),
-        );
-        let text_pos = egui::pos2(
-            rect.min.x + 11.0,
-            rect.center().y - galley.size().y * 0.5,
-        );
-        let arrow_center = egui::pos2(rect.max.x - 13.0, rect.center().y);
-        ui.painter().galley(text_pos, galley, self.text);
-        Self::paint_arrow_right(ui.painter(), arrow_center, self.red);
-        resp
-    }
-
-    fn draw_polyline(painter: &egui::Painter, pts: &[egui::Pos2], stroke: Stroke, closed: bool) {
-        for pair in pts.windows(2) {
-            painter.line_segment([pair[0], pair[1]], stroke);
-        }
-        if closed && pts.len() >= 3 {
-            painter.line_segment([pts[pts.len() - 1], pts[0]], stroke);
-        }
-    }
-
-    /// Universal vector icon painter using reliable primitive segments/rects/circles.
-    fn paint_icon(
-        painter: &egui::Painter,
-        icon: Icon,
-        center: egui::Pos2,
-        scale: f32,
-        color: Color32,
-    ) {
-        let s = scale;
-        let stroke = Stroke::new(1.8_f32 * s, color);
-        let thin = Stroke::new(1.35_f32 * s, color);
-        match icon {
-            Icon::Home => {
-                let roof = [
-                    egui::pos2(center.x - 6.5 * s, center.y - 0.5 * s),
-                    egui::pos2(center.x, center.y - 6.5 * s),
-                    egui::pos2(center.x + 6.5 * s, center.y - 0.5 * s),
-                ];
-                Self::draw_polyline(painter, &roof, stroke, false);
-                let body = egui::Rect::from_min_max(
-                    egui::pos2(center.x - 4.5 * s, center.y - 1.2 * s),
-                    egui::pos2(center.x + 4.5 * s, center.y + 6.0 * s),
-                );
-                painter.rect_stroke(body, Rounding::same(1.2 * s), stroke);
-            }
-            Icon::Activity => {
-                let pts = [
-                    egui::pos2(center.x - 7.0 * s, center.y),
-                    egui::pos2(center.x - 3.6 * s, center.y),
-                    egui::pos2(center.x - 1.6 * s, center.y - 5.5 * s),
-                    egui::pos2(center.x + 1.4 * s, center.y + 5.5 * s),
-                    egui::pos2(center.x + 3.6 * s, center.y),
-                    egui::pos2(center.x + 7.0 * s, center.y),
-                ];
-                Self::draw_polyline(painter, &pts, stroke, false);
-            }
-            Icon::Moon => {
-                // Exact circle-circle intersection crescent moon
-                let r_out = 6.2_f32 * s;
-                let dx = 3.0_f32 * s;
-                let dy = -2.0_f32 * s;
-                let r_in = 5.0_f32 * s;
-                let d = dx.hypot(dy);
-                let a = (r_out * r_out - r_in * r_in + d * d) / (2.0 * d);
-                let h = (r_out * r_out - a * a).max(0.0).sqrt();
-                let p2 = egui::pos2(center.x + a * dx / d, center.y + a * dy / d);
-                let i1 = egui::pos2(p2.x + h * (-dy / d), p2.y + h * (dx / d));
-                let i2 = egui::pos2(p2.x - h * (-dy / d), p2.y - h * (dx / d));
-
-                let mut pts = Vec::with_capacity(28);
-                // Outer arc from i1 to i2 on the side away from inner cutout center
-                let ang1 = (i1.y - center.y).atan2(i1.x - center.x);
-                let ang2 = (i2.y - center.y).atan2(i2.x - center.x);
-                let mut diff_cw = ang2 - ang1;
-                if diff_cw < 0.0 {
-                    diff_cw += std::f32::consts::TAU;
-                }
-                let mid_cw = ang1 + diff_cw * 0.5;
-                let test_cw = egui::pos2(
-                    center.x + mid_cw.cos() * r_out,
-                    center.y + mid_cw.sin() * r_out,
-                );
-                let inner_c = egui::pos2(center.x + dx, center.y + dy);
-                let outer_delta = if test_cw.distance(inner_c) > r_in {
-                    diff_cw
-                } else {
-                    diff_cw - std::f32::consts::TAU
-                };
-                for k in 0..=14 {
-                    let ang = ang1 + outer_delta * (k as f32 / 14.0);
-                    pts.push(egui::pos2(
-                        center.x + ang.cos() * r_out,
-                        center.y + ang.sin() * r_out,
-                    ));
-                }
-
-                // Inner arc from i2 back to i1 on the side closer to `center`
-                let b1 = (i2.y - inner_c.y).atan2(i2.x - inner_c.x);
-                let b2 = (i1.y - inner_c.y).atan2(i1.x - inner_c.x);
-                let mut b_cw = b2 - b1;
-                if b_cw < 0.0 {
-                    b_cw += std::f32::consts::TAU;
-                }
-                let b_mid_cw = b1 + b_cw * 0.5;
-                let b_test_cw = egui::pos2(
-                    inner_c.x + b_mid_cw.cos() * r_in,
-                    inner_c.y + b_mid_cw.sin() * r_in,
-                );
-                let inner_delta = if b_test_cw.distance(center) < r_out {
-                    b_cw
-                } else {
-                    b_cw - std::f32::consts::TAU
-                };
-                for k in 1..12 {
-                    let ang = b1 + inner_delta * (k as f32 / 12.0);
-                    pts.push(egui::pos2(
-                        inner_c.x + ang.cos() * r_in,
-                        inner_c.y + ang.sin() * r_in,
-                    ));
-                }
-                Self::draw_polyline(painter, &pts, stroke, true);
-            }
-            Icon::Scale => {
-                let outer = egui::Rect::from_min_max(
-                    egui::pos2(center.x - 6.0 * s, center.y - 6.0 * s),
-                    egui::pos2(center.x + 6.0 * s, center.y + 6.0 * s),
-                );
-                painter.rect_stroke(outer, Rounding::same(2.6 * s), stroke);
-                let dial = egui::Rect::from_min_max(
-                    egui::pos2(center.x - 3.3 * s, center.y - 3.8 * s),
-                    egui::pos2(center.x + 3.3 * s, center.y - 0.5 * s),
-                );
-                painter.rect_stroke(dial, Rounding::same(1.0 * s), thin);
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x, center.y - 0.8 * s),
-                        egui::pos2(center.x + 1.5 * s, center.y - 2.8 * s),
-                    ],
-                    thin,
-                );
-            }
-            Icon::Chart => {
-                let b1 = egui::Rect::from_min_max(
-                    egui::pos2(center.x - 5.5 * s, center.y + 0.5 * s),
-                    egui::pos2(center.x - 2.5 * s, center.y + 6.0 * s),
-                );
-                let b2 = egui::Rect::from_min_max(
-                    egui::pos2(center.x - 1.5 * s, center.y - 2.5 * s),
-                    egui::pos2(center.x + 1.5 * s, center.y + 6.0 * s),
-                );
-                let b3 = egui::Rect::from_min_max(
-                    egui::pos2(center.x + 2.5 * s, center.y - 5.5 * s),
-                    egui::pos2(center.x + 5.5 * s, center.y + 6.0 * s),
-                );
-                painter.rect_filled(b1, Rounding::same(1.0 * s), color);
-                painter.rect_filled(b2, Rounding::same(1.0 * s), color);
-                painter.rect_filled(b3, Rounding::same(1.0 * s), color);
-            }
-            Icon::Settings => {
-                for (y_off, knob_x) in [(-4.2, -2.0), (0.0, 2.2), (4.2, -1.0)] {
-                    let y = center.y + y_off * s;
-                    painter.line_segment(
-                        [
-                            egui::pos2(center.x - 6.0 * s, y),
-                            egui::pos2(center.x + 6.0 * s, y),
-                        ],
-                        thin,
-                    );
-                    painter.circle_filled(egui::pos2(center.x + knob_x * s, y), 2.1 * s, color);
-                }
-            }
-            Icon::Sync => {
-                let r = 5.4 * s;
-                let arc1: Vec<egui::Pos2> = (0..=10)
-                    .map(|i| {
-                        let a = -0.85 * std::f32::consts::PI
-                            + (i as f32 / 10.0) * 0.72 * std::f32::consts::PI;
-                        egui::pos2(center.x + a.cos() * r, center.y + a.sin() * r)
-                    })
-                    .collect();
-                let arc2: Vec<egui::Pos2> = (0..=10)
-                    .map(|i| {
-                        let a = 0.15 * std::f32::consts::PI
-                            + (i as f32 / 10.0) * 0.72 * std::f32::consts::PI;
-                        egui::pos2(center.x + a.cos() * r, center.y + a.sin() * r)
-                    })
-                    .collect();
-                if let Some(&tip1) = arc1.last() {
-                    Self::draw_polyline(painter, &arc1, stroke, false);
-                    painter.line_segment(
-                        [tip1, egui::pos2(tip1.x - 3.0 * s, tip1.y - 0.5 * s)],
-                        stroke,
-                    );
-                    painter.line_segment(
-                        [tip1, egui::pos2(tip1.x - 0.2 * s, tip1.y - 3.2 * s)],
-                        stroke,
-                    );
-                }
-                if let Some(&tip2) = arc2.last() {
-                    Self::draw_polyline(painter, &arc2, stroke, false);
-                    painter.line_segment(
-                        [tip2, egui::pos2(tip2.x + 3.0 * s, tip2.y + 0.5 * s)],
-                        stroke,
-                    );
-                    painter.line_segment(
-                        [tip2, egui::pos2(tip2.x + 0.2 * s, tip2.y + 3.2 * s)],
-                        stroke,
-                    );
-                }
-            }
-            Icon::Radar => {
-                painter.circle_filled(center, 2.0 * s, color);
-                painter.circle_stroke(center, 4.2 * s, thin);
-                painter.circle_stroke(center, 6.5 * s, thin);
-            }
-            Icon::Stop => {
-                let r = egui::Rect::from_center_size(center, Vec2::splat(9.0 * s));
-                painter.rect_filled(r, Rounding::same(2.0 * s), color);
-            }
-            Icon::Clipboard => {
-                let board = egui::Rect::from_min_max(
-                    egui::pos2(center.x - 4.8 * s, center.y - 4.5 * s),
-                    egui::pos2(center.x + 4.8 * s, center.y + 6.2 * s),
-                );
-                painter.rect_stroke(board, Rounding::same(1.5 * s), stroke);
-                let clip = egui::Rect::from_min_max(
-                    egui::pos2(center.x - 2.5 * s, center.y - 6.2 * s),
-                    egui::pos2(center.x + 2.5 * s, center.y - 3.5 * s),
-                );
-                painter.rect_filled(clip, Rounding::same(1.0 * s), color);
-            }
-            Icon::Clear => Self::paint_clear_icon(painter, center, color),
-            Icon::Trash => Self::paint_trash_icon(painter, center, color),
-            Icon::Key => {
-                let bow = egui::pos2(center.x - 2.8 * s, center.y);
-                painter.circle_stroke(bow, 3.2 * s, stroke);
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x + 0.4 * s, center.y),
-                        egui::pos2(center.x + 6.5 * s, center.y),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x + 3.8 * s, center.y),
-                        egui::pos2(center.x + 3.8 * s, center.y + 2.8 * s),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x + 6.0 * s, center.y),
-                        egui::pos2(center.x + 6.0 * s, center.y + 3.2 * s),
-                    ],
-                    stroke,
-                );
-            }
-            Icon::Check => {
-                painter.circle_stroke(center, 6.0 * s, thin);
-                let pts = [
-                    egui::pos2(center.x - 3.0 * s, center.y + 0.2 * s),
-                    egui::pos2(center.x - 0.8 * s, center.y + 2.6 * s),
-                    egui::pos2(center.x + 3.4 * s, center.y - 2.4 * s),
-                ];
-                Self::draw_polyline(painter, &pts, stroke, false);
-            }
-            Icon::Sparkle => {
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x, center.y - 6.0 * s),
-                        egui::pos2(center.x, center.y + 6.0 * s),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x - 6.0 * s, center.y),
-                        egui::pos2(center.x + 6.0 * s, center.y),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x - 3.5 * s, center.y - 3.5 * s),
-                        egui::pos2(center.x + 3.5 * s, center.y + 3.5 * s),
-                    ],
-                    thin,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x - 3.5 * s, center.y + 3.5 * s),
-                        egui::pos2(center.x + 3.5 * s, center.y - 3.5 * s),
-                    ],
-                    thin,
-                );
-            }
-            Icon::Sun => {
-                painter.circle_filled(center, 3.0 * s, color);
-                for k in 0..8 {
-                    let ang = k as f32 * std::f32::consts::FRAC_PI_4;
-                    painter.line_segment(
-                        [
-                            egui::pos2(
-                                center.x + ang.cos() * 4.5 * s,
-                                center.y + ang.sin() * 4.5 * s,
-                            ),
-                            egui::pos2(
-                                center.x + ang.cos() * 6.4 * s,
-                                center.y + ang.sin() * 6.4 * s,
-                            ),
-                        ],
-                        thin,
-                    );
-                }
-            }
-            Icon::Calendar => {
-                let cal = egui::Rect::from_min_max(
-                    egui::pos2(center.x - 5.5 * s, center.y - 4.5 * s),
-                    egui::pos2(center.x + 5.5 * s, center.y + 5.5 * s),
-                );
-                painter.rect_stroke(cal, Rounding::same(1.5 * s), stroke);
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x - 5.5 * s, center.y - 1.5 * s),
-                        egui::pos2(center.x + 5.5 * s, center.y - 1.5 * s),
-                    ],
-                    thin,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x - 2.8 * s, center.y - 6.2 * s),
-                        egui::pos2(center.x - 2.8 * s, center.y - 3.5 * s),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x + 2.8 * s, center.y - 6.2 * s),
-                        egui::pos2(center.x + 2.8 * s, center.y - 3.5 * s),
-                    ],
-                    stroke,
-                );
-            }
-            Icon::Info => {
-                painter.circle_stroke(center, 6.0 * s, thin);
-                painter.circle_filled(egui::pos2(center.x, center.y - 2.8 * s), 1.1 * s, color);
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x, center.y - 0.5 * s),
-                        egui::pos2(center.x, center.y + 3.6 * s),
-                    ],
-                    stroke,
-                );
-            }
-            Icon::Warn | Icon::Alert => {
-                let top = egui::pos2(center.x, center.y - 6.0 * s);
-                let bl = egui::pos2(center.x - 6.0 * s, center.y + 5.2 * s);
-                let br = egui::pos2(center.x + 6.0 * s, center.y + 5.2 * s);
-                Self::draw_polyline(painter, &[top, br, bl], stroke, true);
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x, center.y - 2.0 * s),
-                        egui::pos2(center.x, center.y + 1.5 * s),
-                    ],
-                    stroke,
-                );
-                painter.circle_filled(egui::pos2(center.x, center.y + 3.5 * s), 1.0 * s, color);
-            }
-            Icon::Plus => {
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x - 5.2 * s, center.y),
-                        egui::pos2(center.x + 5.2 * s, center.y),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x, center.y - 5.2 * s),
-                        egui::pos2(center.x, center.y + 5.2 * s),
-                    ],
-                    stroke,
-                );
-            }
-            Icon::Download => {
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x, center.y - 5.5 * s),
-                        egui::pos2(center.x, center.y + 2.2 * s),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x - 3.2 * s, center.y - 0.8 * s),
-                        egui::pos2(center.x, center.y + 2.4 * s),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(center.x + 3.2 * s, center.y - 0.8 * s),
-                        egui::pos2(center.x, center.y + 2.4 * s),
-                    ],
-                    stroke,
-                );
-                let tray = [
-                    egui::pos2(center.x - 5.5 * s, center.y + 2.8 * s),
-                    egui::pos2(center.x - 5.5 * s, center.y + 5.5 * s),
-                    egui::pos2(center.x + 5.5 * s, center.y + 5.5 * s),
-                    egui::pos2(center.x + 5.5 * s, center.y + 2.8 * s),
-                ];
-                Self::draw_polyline(painter, &tray, stroke, false);
-            }
-            Icon::ExternalLink => {
-                let box_pts = [
-                    egui::pos2(center.x + 0.5 * s, center.y - 4.8 * s),
-                    egui::pos2(center.x - 5.2 * s, center.y - 4.8 * s),
-                    egui::pos2(center.x - 5.2 * s, center.y + 5.2 * s),
-                    egui::pos2(center.x + 4.8 * s, center.y + 5.2 * s),
-                    egui::pos2(center.x + 4.8 * s, center.y - 0.5 * s),
-                ];
-                Self::draw_polyline(painter, &box_pts, thin, false);
-                let tip = egui::pos2(center.x + 5.5 * s, center.y - 5.5 * s);
-                painter.line_segment(
-                    [egui::pos2(center.x - 0.8 * s, center.y + 0.8 * s), tip],
-                    stroke,
-                );
-                painter.line_segment(
-                    [tip, egui::pos2(tip.x - 3.6 * s, tip.y)],
-                    stroke,
-                );
-                painter.line_segment(
-                    [tip, egui::pos2(tip.x, tip.y + 3.6 * s)],
-                    stroke,
-                );
-            }
-        }
-    }
-
-    fn icon_button(
-        self,
-        ui: &mut Ui,
-        icon: Icon,
-        label: &str,
-        accent: Option<Color32>,
-    ) -> egui::Response {
-        let fg = accent.unwrap_or(self.text);
-        let icon_col = accent.unwrap_or(self.ink_mid);
-        let galley = ui.painter().layout_no_wrap(
-            label.to_string(),
-            FontId::proportional(13.5),
-            fg,
-        );
-        let size = Vec2::new(galley.size().x + 38.0, 36.0);
-        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-        let bg = if resp.is_pointer_button_down_on() || resp.hovered() {
-            icon_col.gamma_multiply(0.22)
-        } else if accent.is_some() {
-            icon_col.gamma_multiply(0.12)
-        } else {
-            self.surface_alt
-        };
-        let border_col = accent
-            .map(|c| c.gamma_multiply(0.50))
-            .unwrap_or(self.border);
-        ui.painter().rect_filled(rect, Rounding::same(9.0), bg);
-        ui.painter()
-            .rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0_f32, border_col));
-        let icon_center = egui::pos2(rect.min.x + 15.0, rect.center().y);
-        Self::paint_icon(ui.painter(), icon, icon_center, 0.95, icon_col);
-        let text_pos = egui::pos2(
-            rect.min.x + 27.0,
-            rect.center().y - galley.size().y * 0.5,
-        );
-        ui.painter().galley(text_pos, galley, fg);
-        resp
-    }
-
-    fn icon_only_button(
-        self,
-        ui: &mut Ui,
-        icon: Icon,
-        active: bool,
-        accent: Option<Color32>,
-    ) -> egui::Response {
-        let col = accent.unwrap_or(if active { self.red } else { self.text });
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(36.0, 36.0), Sense::click());
-        let bg = if active || resp.is_pointer_button_down_on() || resp.hovered() {
-            col.gamma_multiply(0.18)
-        } else {
-            self.surface_alt
-        };
-        let border = if active {
-            col.gamma_multiply(0.55)
-        } else {
-            self.border
-        };
-        ui.painter().rect_filled(rect, Rounding::same(9.0), bg);
-        ui.painter()
-            .rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0_f32, border));
-        Self::paint_icon(ui.painter(), icon, rect.center(), 1.0, col);
-        resp
-    }
-
-    fn paint_trash_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
-        let stroke = Stroke::new(1.6_f32, color);
-        painter.line_segment(
-            [
-                egui::pos2(center.x - 6.0, center.y - 4.5),
-                egui::pos2(center.x + 6.0, center.y - 4.5),
-            ],
-            stroke,
-        );
-        painter.line_segment(
-            [
-                egui::pos2(center.x - 2.5, center.y - 6.5),
-                egui::pos2(center.x + 2.5, center.y - 6.5),
-            ],
-            stroke,
-        );
-        let body = egui::Rect::from_min_max(
-            egui::pos2(center.x - 4.5, center.y - 4.0),
-            egui::pos2(center.x + 4.5, center.y + 6.0),
-        );
-        painter.rect_stroke(body, Rounding::same(1.5), stroke);
-        let inner_stroke = Stroke::new(1.2_f32, color);
-        painter.line_segment(
-            [
-                egui::pos2(center.x - 1.6, center.y - 1.5),
-                egui::pos2(center.x - 1.6, center.y + 3.5),
-            ],
-            inner_stroke,
-        );
-        painter.line_segment(
-            [
-                egui::pos2(center.x + 1.6, center.y - 1.5),
-                egui::pos2(center.x + 1.6, center.y + 3.5),
-            ],
-            inner_stroke,
-        );
-    }
-
-    fn paint_clear_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
-        painter.circle_stroke(center, 6.2, Stroke::new(1.4_f32, color));
-        let d = 2.7_f32;
-        let stroke = Stroke::new(1.6_f32, color);
-        painter.line_segment(
-            [
-                egui::pos2(center.x - d, center.y - d),
-                egui::pos2(center.x + d, center.y + d),
-            ],
-            stroke,
-        );
-        painter.line_segment(
-            [
-                egui::pos2(center.x - d, center.y + d),
-                egui::pos2(center.x + d, center.y - d),
-            ],
-            stroke,
-        );
-    }
-
-    fn delete_icon_button(self, ui: &mut Ui) -> egui::Response {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::click());
-        let bg = if resp.is_pointer_button_down_on() || resp.hovered() {
-            self.alert.gamma_multiply(0.25)
-        } else {
-            self.surface_alt
-        };
-        let border_col = self.alert.gamma_multiply(0.55);
-        ui.painter().rect_filled(rect, Rounding::same(8.0), bg);
-        ui.painter()
-            .rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.0_f32, border_col));
-        Self::paint_trash_icon(ui.painter(), rect.center(), self.alert);
-        resp
-    }
-
-    fn clear_button(self, ui: &mut Ui, label: &str) -> egui::Response {
-        let galley = ui.painter().layout_no_wrap(
-            label.to_string(),
-            FontId::proportional(13.5),
-            self.text,
-        );
-        let size = Vec2::new(galley.size().x + 36.0, 36.0);
-        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-        let bg = if resp.is_pointer_button_down_on() || resp.hovered() {
-            self.primary.gamma_multiply(0.22)
-        } else {
-            self.surface_alt
-        };
-        ui.painter().rect_filled(rect, Rounding::same(10.0), bg);
-        ui.painter().rect_stroke(
-            rect,
-            Rounding::same(10.0),
-            Stroke::new(1.0_f32, self.border),
-        );
-        let icon_center = egui::pos2(rect.min.x + 14.0, rect.center().y);
-        Self::paint_clear_icon(ui.painter(), icon_center, self.muted);
-        let text_pos = egui::pos2(
-            rect.min.x + 25.0,
-            rect.center().y - galley.size().y * 0.5,
-        );
-        ui.painter().galley(text_pos, galley, self.text);
-        resp
-    }
-
-    fn trash_button(self, ui: &mut Ui, label: &str) -> egui::Response {
-        let galley = ui.painter().layout_no_wrap(
-            label.to_string(),
-            FontId::proportional(13.5),
-            self.alert,
-        );
-        let size = Vec2::new(galley.size().x + 36.0, 36.0);
-        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-        let bg = if resp.is_pointer_button_down_on() || resp.hovered() {
-            self.alert.gamma_multiply(0.24)
-        } else {
-            self.alert.gamma_multiply(0.10)
-        };
-        ui.painter().rect_filled(rect, Rounding::same(10.0), bg);
-        ui.painter().rect_stroke(
-            rect,
-            Rounding::same(10.0),
-            Stroke::new(1.0_f32, self.alert.gamma_multiply(0.55)),
-        );
-        let icon_center = egui::pos2(rect.min.x + 14.0, rect.center().y);
-        Self::paint_trash_icon(ui.painter(), icon_center, self.alert);
-        let text_pos = egui::pos2(
-            rect.min.x + 25.0,
-            rect.center().y - galley.size().y * 0.5,
-        );
-        ui.painter().galley(text_pos, galley, self.alert);
-        resp
-    }
-
     fn recommendation_card(self, ui: &mut Ui, r: &reports::Recommendation) {
-        let (accent, icon) = match r.severity {
-            Severity::Alert => (self.red, Icon::Alert),
-            Severity::Warning => (self.warn, Icon::Warn),
-            Severity::Info => (self.muted, Icon::Info),
-            Severity::Good => (self.text, Icon::Check),
+        let accent = match r.severity {
+            Severity::Alert => self.red,
+            Severity::Warning => self.warn,
+            Severity::Info => self.muted,
+            Severity::Good => self.text,
         };
         let inner_w = (ui.available_width() - 32.6).max(160.0);
         let resp = Frame::default()
@@ -1507,10 +1395,14 @@ impl Palette {
                 ui.set_width(inner_w);
                 ui.set_max_width(inner_w);
                 ui.horizontal_wrapped(|ui| {
-                    self.pill_badge_icon(
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                    self.hanko_badge(
                         ui,
-                        Some(icon),
-                        &format!("{} • {}", r.severity.badge_label(), r.category.label()),
+                        &format!(
+                            "{} • {}",
+                            r.severity.badge_label().to_uppercase(),
+                            r.category.label()
+                        ),
                         accent,
                     );
                     ui.add(
@@ -1525,18 +1417,30 @@ impl Palette {
                 });
                 ui.add_space(5.0);
                 ui.add(
-                    egui::Label::new(RichText::new(&r.detail).size(12.5).color(self.ink_mid)).wrap(),
+                    egui::Label::new(RichText::new(&r.detail).size(12.5).color(self.ink_mid))
+                        .wrap(),
                 );
             })
             .response;
 
-        // Crisp 3px left stripe inside the card edge (Wabi-Sabi visual anchor)
         let stripe = egui::Rect::from_min_max(
             egui::pos2(resp.rect.min.x + 1.0, resp.rect.min.y + 8.0),
             egui::pos2(resp.rect.min.x + 4.0, resp.rect.max.y - 8.0),
         );
         if stripe.height() > 2.0 {
             ui.painter().rect_filled(stripe, Rounding::same(1.5), accent);
+        }
+    }
+
+    fn weekday_initial(date: NaiveDate) -> &'static str {
+        match date.weekday() {
+            chrono::Weekday::Mon => "M",
+            chrono::Weekday::Tue => "T",
+            chrono::Weekday::Wed => "W",
+            chrono::Weekday::Thu => "T",
+            chrono::Weekday::Fri => "F",
+            chrono::Weekday::Sat => "S",
+            chrono::Weekday::Sun => "S",
         }
     }
 }
@@ -1548,11 +1452,16 @@ impl Palette {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Today,
-    Activity,
-    Sleep,
     Body,
+    Sleep,
     Reports,
     Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodySubTab {
+    Scale,
+    Activity,
 }
 
 pub struct HealthHubApp {
@@ -1560,6 +1469,7 @@ pub struct HealthHubApp {
     pub bridge: PlatformBridge,
     pub assembler: S400Assembler,
     pub tab: Tab,
+    pub body_sub_tab: BodySubTab,
     pub dark_mode: bool,
     pub status_msg: String,
     pub status_level: StatusLevel,
@@ -1569,6 +1479,7 @@ pub struct HealthHubApp {
     pub sync_days_back: i64,
     pub last_ble_poll: Instant,
     pub last_seen_mac: Option<(String, i32)>,
+    last_store_mtime: Option<SystemTime>,
 
     /// Top & bottom safe-area insets in logical points (for camera cutout & gesture bar).
     pub safe_top: f32,
@@ -1596,6 +1507,7 @@ pub struct HealthHubApp {
     pub selected_heart_idx: Option<usize>,
     pub selected_sleep_idx: Option<usize>,
     pub selected_body_idx: Option<usize>,
+    pub sleep_days_window: usize,
     pub heart_show_hrv: bool,
     pub body_show_bf: bool,
 
@@ -1612,6 +1524,7 @@ pub struct HealthHubApp {
 impl HealthHubApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let path = PlatformBridge::storage_path();
+        let last_store_mtime = Store::file_mtime(&path);
         let store = Store::load(&path);
         let profile = store.profile();
 
@@ -1646,6 +1559,7 @@ impl HealthHubApp {
             bridge,
             assembler: S400Assembler::default(),
             tab: Tab::Today,
+            body_sub_tab: BodySubTab::Scale,
             dark_mode: saved_dark,
             status_msg: String::new(),
             status_level: StatusLevel::Info,
@@ -1655,6 +1569,7 @@ impl HealthHubApp {
             sync_days_back: saved_days,
             last_ble_poll: Instant::now(),
             last_seen_mac: None,
+            last_store_mtime,
             safe_top: default_top,
             safe_bottom: default_bottom,
             manual_weight: "75.0".into(),
@@ -1666,6 +1581,7 @@ impl HealthHubApp {
             selected_heart_idx: None,
             selected_sleep_idx: None,
             selected_body_idx: None,
+            sleep_days_window: 7,
             heart_show_hrv: false,
             body_show_bf: false,
             confirm_delete_scale_ts: None,
@@ -1705,23 +1621,23 @@ impl HealthHubApp {
         visuals.override_text_color = Some(p.text);
         visuals.widgets.noninteractive.bg_fill = p.surface;
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
-        visuals.widgets.noninteractive.rounding = Rounding::same(12.0);
+        visuals.widgets.noninteractive.rounding = Rounding::same(10.0);
         visuals.widgets.inactive.bg_fill = p.surface_alt;
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
-        visuals.widgets.inactive.rounding = Rounding::same(10.0);
-        visuals.widgets.hovered.bg_fill = p.primary.gamma_multiply(0.25);
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.primary);
-        visuals.widgets.hovered.rounding = Rounding::same(10.0);
-        visuals.widgets.active.bg_fill = p.primary.gamma_multiply(0.35);
-        visuals.widgets.active.bg_stroke = Stroke::new(1.5_f32, p.primary);
-        visuals.widgets.active.rounding = Rounding::same(10.0);
-        visuals.selection.bg_fill = p.primary.gamma_multiply(0.28);
-        visuals.selection.stroke = Stroke::new(1.5_f32, p.primary);
+        visuals.widgets.inactive.rounding = Rounding::same(8.0);
+        visuals.widgets.hovered.bg_fill = p.red.gamma_multiply(0.18);
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.red);
+        visuals.widgets.hovered.rounding = Rounding::same(8.0);
+        visuals.widgets.active.bg_fill = p.red.gamma_multiply(0.28);
+        visuals.widgets.active.bg_stroke = Stroke::new(1.2_f32, p.red);
+        visuals.widgets.active.rounding = Rounding::same(8.0);
+        visuals.selection.bg_fill = p.red.gamma_multiply(0.24);
+        visuals.selection.stroke = Stroke::new(1.2_f32, p.red);
         ctx.set_visuals(visuals);
 
         let mut style = (*ctx.style()).clone();
         style.spacing.item_spacing = egui::vec2(12.0, 12.0);
-        style.spacing.button_padding = egui::vec2(14.0, 10.0);
+        style.spacing.button_padding = egui::vec2(14.0, 9.0);
         ctx.set_style(style);
     }
 
@@ -1734,7 +1650,34 @@ impl HealthHubApp {
         if let Err(e) = self.store.save() {
             self.set_status(StatusLevel::Error, format!("Save error: {e}"));
         } else {
+            self.last_store_mtime = Store::file_mtime(&PlatformBridge::storage_path());
             self.bridge.refresh_widgets();
+        }
+    }
+
+    fn reload_store_if_externally_updated(&mut self) {
+        let path = PlatformBridge::storage_path();
+        let Some(disk_mtime) = Store::file_mtime(&path) else {
+            return;
+        };
+        let is_newer = match self.last_store_mtime {
+            Some(prev) => disk_mtime > prev,
+            None => true,
+        };
+        if is_newer {
+            let prev_len = self.store.scale.len();
+            self.store = Store::load(&path);
+            self.last_store_mtime = Some(disk_mtime);
+            self.invalidate_report();
+            self.selected_body_idx = None;
+            if self.store.scale.len() > prev_len {
+                if let Some(m) = self.store.latest_measurement() {
+                    self.set_status(
+                        StatusLevel::Success,
+                        format!("Synced widget weigh-in: {:.1} kg", m.weight_kg),
+                    );
+                }
+            }
         }
     }
 
@@ -1948,41 +1891,47 @@ impl HealthHubApp {
     }
 
     // -----------------------------------------------------------------------
-    // Top Header, Status Banner & Bottom Navigation
+    // Minimalist Header, Status Banner & Word-Only Bottom Navigation
     // -----------------------------------------------------------------------
 
     fn ui_header(&mut self, ui: &mut Ui) {
         let p = self.pal();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            let (mark_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+            let (mark_rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
             Palette::paint_enso_brand_mark(ui.painter(), mark_rect, p);
 
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.label(
                     RichText::new("Health Hub")
-                        .font(FontId::proportional(20.0))
+                        .font(FontId::proportional(19.5))
                         .strong()
                         .color(p.text),
                 );
                 let sync_sub = match self.store.last_sync_ms {
                     Some(ms) => format!("Synced {}", Self::fmt_short_time(ms)),
-                    None => format!("v{} • Ready", platform::APP_VERSION),
+                    None => format!("v{} • Local", platform::APP_VERSION),
                 };
-                ui.label(RichText::new(sync_sub).size(11.5).color(p.muted));
+                ui.label(RichText::new(sync_sub).size(11.0).color(p.muted));
             });
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 let settings_active = self.tab == Tab::Settings;
-                let settings_resp = p.icon_only_button(ui, Icon::Settings, settings_active, None);
+                let settings_style = if settings_active {
+                    BtnStyle::InkSolid
+                } else {
+                    BtnStyle::Subtle
+                };
+                let settings_resp = p.wabi_button(ui, "Settings", settings_style);
                 if matches!(
                     self.update_result,
                     Some(Ok(UpdateCheckOutcome::UpdateAvailable { .. }))
                 ) {
                     let dot_center = egui::pos2(
-                        settings_resp.rect.max.x - 5.5,
-                        settings_resp.rect.min.y + 5.5,
+                        settings_resp.rect.max.x - 6.0,
+                        settings_resp.rect.min.y + 6.0,
                     );
                     ui.painter().circle_filled(dot_center, 3.5, p.red);
                 }
@@ -1998,7 +1947,7 @@ impl HealthHubApp {
                     };
                 }
 
-                if p.icon_button(ui, Icon::Sync, "Sync", None)
+                if p.wabi_button(ui, "Sync", BtnStyle::Subtle)
                     .on_hover_text("Sync Fitbit Air metrics from Health Connect")
                     .clicked()
                 {
@@ -2013,28 +1962,26 @@ impl HealthHubApp {
             return;
         }
         let p = self.pal();
-        let (accent, icon) = match self.status_level {
-            StatusLevel::Success => (p.good, Icon::Check),
-            StatusLevel::Warn => (p.warn, Icon::Warn),
-            StatusLevel::Error => (p.alert, Icon::Alert),
-            StatusLevel::Info => (p.primary, Icon::Info),
+        let accent = match self.status_level {
+            StatusLevel::Success | StatusLevel::Info => p.text,
+            StatusLevel::Warn => p.warn,
+            StatusLevel::Error => p.red,
         };
         let mut dismiss = false;
         let inner_w = (ui.available_width() - 26.0).max(140.0);
         Frame::default()
-            .fill(accent.gamma_multiply(0.14))
-            .stroke(Stroke::new(1.0_f32, accent.gamma_multiply(0.55)))
-            .rounding(Rounding::same(12.0))
+            .fill(p.surface)
+            .stroke(Stroke::new(1.0_f32, p.border))
+            .rounding(Rounding::same(10.0))
             .inner_margin(Margin::symmetric(12.0, 8.0))
             .show(ui, |ui| {
                 ui.set_width(inner_w);
                 ui.set_max_width(inner_w);
-                let msg_w = (inner_w - 52.0).max(80.0);
+                let msg_w = (inner_w - 42.0).max(80.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let (icon_rect, _) =
-                        ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
-                    Palette::paint_icon(ui.painter(), icon, icon_rect.center(), 0.9, accent);
+                    let (dot_r, _) = ui.allocate_exact_size(Vec2::new(8.0, 14.0), Sense::hover());
+                    ui.painter().circle_filled(dot_r.center(), 3.0, accent);
                     ui.allocate_ui_with_layout(
                         Vec2::new(msg_w, 0.0),
                         Layout::top_down(Align::Min),
@@ -2043,7 +1990,7 @@ impl HealthHubApp {
                             ui.set_max_width(msg_w);
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(&self.status_msg).size(12.5).color(p.text),
+                                    RichText::new(&self.status_msg).size(12.0).color(p.text),
                                 )
                                 .wrap(),
                             );
@@ -2051,7 +1998,7 @@ impl HealthHubApp {
                     );
                     let (x_rect, x_resp) =
                         ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::click());
-                    Palette::paint_clear_icon(ui.painter(), x_rect.center(), p.muted);
+                    Palette::paint_x_mark(ui.painter(), x_rect.center(), 4.0, p.muted);
                     if x_resp.clicked() {
                         dismiss = true;
                     }
@@ -2062,53 +2009,49 @@ impl HealthHubApp {
         }
     }
 
+    /// Word-only 4-tab bottom bar matching `wabi_sabi_concept.html`.
     fn ui_bottom_nav(&mut self, ui: &mut Ui) {
         let p = self.pal();
         let items = [
-            (Tab::Today, Icon::Home, "Today"),
-            (Tab::Activity, Icon::Activity, "Activity"),
-            (Tab::Sleep, Icon::Moon, "Sleep"),
-            (Tab::Body, Icon::Scale, "Body"),
-            (Tab::Reports, Icon::Chart, "Reports"),
+            (Tab::Today, "Today"),
+            (Tab::Body, "Body"),
+            (Tab::Sleep, "Sleep"),
+            (Tab::Reports, "Reports"),
         ];
         let cols = items.len();
         let avail_w = ui.available_width();
-        let col_w = (avail_w / cols as f32).floor().max(56.0);
+        let col_w = (avail_w / cols as f32).floor().max(64.0);
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            for (t, icon, label) in items {
+            for (t, label) in items {
                 let selected = self.tab == t;
                 let fg = if selected { p.text } else { p.muted };
                 let (rect, resp) =
-                    ui.allocate_exact_size(Vec2::new(col_w, 56.0), Sense::click());
+                    ui.allocate_exact_size(Vec2::new(col_w, 46.0), Sense::click());
                 if resp.hovered() && !selected {
-                    let pill = rect.shrink2(Vec2::new(6.0, 5.0));
                     ui.painter().rect_filled(
-                        pill,
-                        Rounding::same(10.0),
-                        p.text.gamma_multiply(0.06),
+                        rect.shrink2(Vec2::new(6.0, 6.0)),
+                        Rounding::same(8.0),
+                        p.text.gamma_multiply(0.05),
                     );
                 }
 
-                let icon_center = egui::pos2(rect.center().x, rect.min.y + 18.0);
-                Palette::paint_icon(ui.painter(), icon, icon_center, 1.18, fg);
-
                 let label_galley = ui.painter().layout_no_wrap(
                     label.to_string(),
-                    FontId::proportional(11.5),
+                    FontId::proportional(if selected { 13.5 } else { 13.0 }),
                     fg,
                 );
                 let label_pos = egui::pos2(
                     rect.center().x - label_galley.size().x * 0.5,
-                    rect.min.y + 33.0,
+                    rect.center().y - label_galley.size().y * 0.5 - 2.0,
                 );
                 ui.painter().galley(label_pos, label_galley, fg);
 
                 if selected {
                     let underline = egui::Rect::from_center_size(
-                        egui::pos2(rect.center().x, rect.max.y - 3.5),
-                        Vec2::new(22.0, 2.5),
+                        egui::pos2(rect.center().x, rect.max.y - 6.0),
+                        Vec2::new(20.0, 2.5),
                     );
                     ui.painter()
                         .rect_filled(underline, Rounding::same(1.25), p.red);
@@ -2122,7 +2065,7 @@ impl HealthHubApp {
     }
 
     // -----------------------------------------------------------------------
-    // Today Tab (Glanceable Daily Overview)
+    // Today Tab (Serene Wabi-Sabi Daily Overview)
     // -----------------------------------------------------------------------
 
     fn ui_today(&mut self, ui: &mut Ui) {
@@ -2135,8 +2078,8 @@ impl HealthHubApp {
             && (!self.hc_available || !self.health_granted || !self.ble_granted)
         {
             p.accent_card(ui, p.warn, |ui| {
-                ui.horizontal(|ui| {
-                    p.pill_badge(ui, "SETUP NEEDED", p.warn);
+                ui.horizontal_wrapped(|ui| {
+                    p.hanko_badge(ui, "SETUP NEEDED", p.warn);
                     ui.label(
                         RichText::new(if !self.health_granted && !self.ble_granted {
                             "Grant Health Connect & Bluetooth access"
@@ -2145,12 +2088,12 @@ impl HealthHubApp {
                         } else {
                             "Bluetooth scan permission missing"
                         })
-                        .size(13.5)
+                        .size(13.0)
                         .strong(),
                     );
                 });
                 ui.add_space(6.0);
-                if p.icon_button(ui, Icon::Key, "Grant Permissions", Some(p.warn))
+                if p.wabi_button(ui, "Grant Permissions", BtnStyle::PrimaryRed)
                     .clicked()
                 {
                     self.bridge.request_permissions();
@@ -2160,35 +2103,35 @@ impl HealthHubApp {
 
         // Onboarding card when store is empty
         if self.store.days.is_empty() && self.store.scale.is_empty() {
-            p.accent_card(ui, p.primary, |ui| {
+            p.accent_card(ui, p.red, |ui| {
                 p.eyebrow(ui, "GET STARTED");
                 ui.label(
                     RichText::new("Welcome to Health Hub")
-                        .size(20.0)
+                        .size(19.0)
                         .strong()
                         .color(p.text),
                 );
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new(
-                        "Connect Google Fitbit Air (via Health Connect) and your Xiaomi Scale S400 in two quick steps, or explore with sample data.",
+                        "Connect Google Fitbit Air (via Health Connect) and your Xiaomi Scale S400, or explore with sample data.",
                     )
-                    .size(13.5)
+                    .size(13.0)
                     .color(p.muted),
                 );
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
-                    if p.icon_button(ui, Icon::Key, "1. Permissions", Some(p.primary))
+                    if p.wabi_button(ui, "Permissions", BtnStyle::PrimaryRed)
                         .clicked()
                     {
                         self.bridge.request_permissions();
                     }
-                    if p.icon_button(ui, Icon::Sync, "2. Sync Fitbit Air", None)
+                    if p.wabi_button(ui, "Sync Fitbit", BtnStyle::Subtle)
                         .clicked()
                     {
                         self.bridge.sync_health_connect(self.sync_days_back);
                     }
-                    if p.icon_button(ui, Icon::Sparkle, "Load Demo Data", None)
+                    if p.wabi_button(ui, "Load Demo Data", BtnStyle::Subtle)
                         .clicked()
                     {
                         platform::populate_demo_data(&mut self.store);
@@ -2199,7 +2142,7 @@ impl HealthHubApp {
             });
         }
 
-        // 1. Activity & Heart Hero Card (Wabi-Sabi Ensō + 7d Sparklines)
+        // 1. Activity Hero Card (Ensō Ring + Hairline Detail Stack)
         let today_day = self.store.days.get(&today).cloned();
         let showing_yesterday_act = today_day.is_none() && self.store.days.contains_key(&yesterday);
         let day = today_day
@@ -2218,8 +2161,8 @@ impl HealthHubApp {
                 } else {
                     (Self::fmt_friendly_date(day.date, today), p.muted)
                 };
-                p.pill_badge(ui, &lbl, col);
-                p.pill_badge(
+                p.hanko_badge(ui, &lbl, col);
+                p.hanko_badge(
                     ui,
                     &format!("{goal_pct:.0}% GOAL"),
                     if steps_val >= 10_000 { p.red } else { p.ink_mid },
@@ -2227,20 +2170,20 @@ impl HealthHubApp {
             });
 
             ui.add_space(10.0);
-            let ring_d = 102.0_f32;
+            let ring_d = 104.0_f32;
             let full_w = ui.available_width();
-            let right_w = (full_w - ring_d - 12.0).max(90.0);
+            let right_w = (full_w - ring_d - 14.0).max(90.0);
             let steps_lbl = day
                 .steps
                 .map(Self::fmt_thousands)
                 .unwrap_or_else(|| "–".into());
             let dist_ex = format!(
-                "{} • {}",
+                "{} / {}",
                 day.distance_m
                     .map(|m| format!("{:.1} km", m / 1000.0))
                     .unwrap_or_else(|| "–".into()),
                 day.exercise_min
-                    .map(|m| format!("{m:.0}m"))
+                    .map(|m| format!("{m:.0} min"))
                     .unwrap_or_else(|| "–".into()),
             );
             let active_kcal = day
@@ -2253,7 +2196,7 @@ impl HealthHubApp {
                 .unwrap_or_else(|| "Target 10,000".into());
 
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
+                ui.spacing_mut().item_spacing.x = 14.0;
                 p.enso_progress_ring(ui, steps_ratio, ring_d, &steps_lbl, "steps");
                 ui.allocate_ui_with_layout(
                     Vec2::new(right_w, ring_d),
@@ -2295,13 +2238,16 @@ impl HealthHubApp {
 
             if !self.store.days.is_empty() {
                 ui.add_space(10.0);
-                if p.arrow_link_button(ui, "Activity & Heart details").clicked() {
-                    self.tab = Tab::Activity;
+                if p.wabi_link_button(ui, "Activity & Heart details")
+                    .clicked()
+                {
+                    self.tab = Tab::Body;
+                    self.body_sub_tab = BodySubTab::Activity;
                 }
             }
         });
 
-        // 1b. Heart & Recovery 7-day Sparklines Card
+        // 2. Heart & Recovery (7d) — De-boxed hairline split + sparklines
         let recent_days: Vec<_> = self
             .store
             .days
@@ -2317,97 +2263,87 @@ impl HealthHubApp {
         let hrv_series: Vec<f64> = recent_days.iter().filter_map(|d| d.hrv_rmssd).collect();
         let rhr_latest = day.resting_hr.or_else(|| rhr_series.last().copied());
         let hrv_latest = day.hrv_rmssd.or_else(|| hrv_series.last().copied());
-        let rhr_delta = (rhr_series.len() >= 2).then(|| {
-            rhr_series.last().unwrap() - rhr_series.first().unwrap()
-        });
-        let hrv_delta = (hrv_series.len() >= 2).then(|| {
-            hrv_series.last().unwrap() - hrv_series.first().unwrap()
-        });
+        let rhr_delta = (rhr_series.len() >= 2)
+            .then(|| rhr_series.last().unwrap() - rhr_series.first().unwrap());
+        let hrv_delta = (hrv_series.len() >= 2)
+            .then(|| hrv_series.last().unwrap() - hrv_series.first().unwrap());
 
         p.card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                p.eyebrow(ui, "HEART & RECOVERY");
-                p.pill_badge(ui, "7d trend", p.muted);
+                p.eyebrow(ui, "PULSE & RECOVERY");
+                p.hanko_badge(ui, "7d", p.muted);
             });
             ui.add_space(8.0);
-            Palette::two_col_row(
+            p.hairline_v_split(
                 ui,
                 |ui| {
-                    let inner_w = (ui.available_width() - 22.0).max(60.0);
-                    Frame::default()
-                        .fill(p.surface_alt)
-                        .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                        .rounding(Rounding::same(10.0))
-                        .inner_margin(Margin::symmetric(10.0, 8.0))
-                        .show(ui, |ui| {
-                            ui.set_width(inner_w);
-                            ui.set_max_width(inner_w);
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new("Resting HR").size(11.0).color(p.muted));
-                                if let Some(d) = rhr_delta {
-                                    let col = if d >= 2.0 { p.red } else { p.ink_mid };
-                                    ui.label(
-                                        RichText::new(format!("{d:+.0}"))
-                                            .size(11.0)
-                                            .strong()
-                                            .color(col),
-                                    );
-                                }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Resting HR").size(11.5).color(p.muted));
+                        if let Some(d) = rhr_delta {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let col = if d >= 1.5 { p.red } else { p.ink_mid };
+                                ui.label(
+                                    RichText::new(format!("{d:+.0} bpm"))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(col),
+                                );
                             });
-                            ui.label(
-                                RichText::new(
-                                    rhr_latest
-                                        .map(|v| format!("{v:.0} bpm"))
-                                        .unwrap_or_else(|| "– bpm".into()),
-                                )
-                                .font(FontId::proportional(18.0))
-                                .strong()
-                                .color(p.text),
-                            );
-                            ui.add_space(4.0);
-                            p.sparkline(ui, &rhr_series, 24.0, true);
-                        });
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(
+                            RichText::new(
+                                rhr_latest
+                                    .map(|v| format!("{v:.0}"))
+                                    .unwrap_or_else(|| "–".into()),
+                            )
+                            .font(FontId::proportional(22.0))
+                            .strong()
+                            .color(p.text),
+                        );
+                        ui.label(RichText::new("bpm").size(11.5).color(p.muted));
+                    });
+                    ui.add_space(4.0);
+                    p.sparkline(ui, &rhr_series, 24.0, true);
                 },
                 |ui| {
-                    let inner_w = (ui.available_width() - 22.0).max(60.0);
-                    Frame::default()
-                        .fill(p.surface_alt)
-                        .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                        .rounding(Rounding::same(10.0))
-                        .inner_margin(Margin::symmetric(10.0, 8.0))
-                        .show(ui, |ui| {
-                            ui.set_width(inner_w);
-                            ui.set_max_width(inner_w);
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new("HRV RMSSD").size(11.0).color(p.muted));
-                                if let Some(d) = hrv_delta {
-                                    let col = if d <= -5.0 { p.red } else { p.ink_mid };
-                                    ui.label(
-                                        RichText::new(format!("{d:+.0}"))
-                                            .size(11.0)
-                                            .strong()
-                                            .color(col),
-                                    );
-                                }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("HRV RMSSD").size(11.5).color(p.muted));
+                        if let Some(d) = hrv_delta {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let col = if d <= -5.0 { p.red } else { p.ink_mid };
+                                ui.label(
+                                    RichText::new(format!("{d:+.0} ms"))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(col),
+                                );
                             });
-                            ui.label(
-                                RichText::new(
-                                    hrv_latest
-                                        .map(|v| format!("{v:.0} ms"))
-                                        .unwrap_or_else(|| "– ms".into()),
-                                )
-                                .font(FontId::proportional(18.0))
-                                .strong()
-                                .color(p.text),
-                            );
-                            ui.add_space(4.0);
-                            p.sparkline(ui, &hrv_series, 24.0, false);
-                        });
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(
+                            RichText::new(
+                                hrv_latest
+                                    .map(|v| format!("{v:.0}"))
+                                    .unwrap_or_else(|| "–".into()),
+                            )
+                            .font(FontId::proportional(22.0))
+                            .strong()
+                            .color(p.text),
+                        );
+                        ui.label(RichText::new("ms").size(11.5).color(p.muted));
+                    });
+                    ui.add_space(4.0);
+                    p.sparkline(ui, &hrv_series, 24.0, false);
                 },
             );
         });
 
-        // 2. Sleep Hero Card
+        // 3. Sleep Hero Card
         let sleep_session = self
             .store
             .sleep_for(today)
@@ -2419,19 +2355,19 @@ impl HealthHubApp {
                 p.eyebrow(ui, "LAST SLEEP • FITBIT AIR");
                 if let Some(s) = &sleep_session {
                     let lbl = Self::fmt_friendly_date(s.date, today);
-                    p.pill_badge(ui, &lbl, p.muted);
+                    p.hanko_badge(ui, &lbl, p.muted);
                 }
             });
             ui.add_space(4.0);
             if let Some(s) = sleep_session {
                 let b = s.breakdown();
                 let hrs = b.asleep_min / 60.0;
-                let (goal_icon, goal_lbl, goal_col) = if (7.0..=9.0).contains(&hrs) {
-                    (Some(Icon::Check), "7–9h target", p.text)
+                let (goal_lbl, goal_col) = if (7.0..=9.0).contains(&hrs) {
+                    ("7–9h target", p.text)
                 } else if hrs >= 6.0 {
-                    (None, "Slightly short", p.warn)
+                    ("Slightly short", p.warn)
                 } else {
-                    (Some(Icon::Warn), "Short sleep", p.red)
+                    ("Short sleep", p.red)
                 };
                 let eff = if b.in_bed_min > 1.0 {
                     (b.asleep_min / b.in_bed_min * 100.0).clamp(0.0, 100.0)
@@ -2441,11 +2377,11 @@ impl HealthHubApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(reports::fmt_hours(b.asleep_min))
-                            .font(FontId::proportional(28.0))
+                            .font(FontId::proportional(26.0))
                             .strong()
                             .color(p.text),
                     );
-                    p.pill_badge_icon(ui, goal_icon, goal_lbl, goal_col);
+                    p.hanko_badge(ui, goal_lbl, goal_col);
                 });
                 ui.add(
                     egui::Label::new(
@@ -2455,7 +2391,7 @@ impl HealthHubApp {
                             reports::fmt_hours(b.in_bed_min),
                             eff
                         ))
-                        .size(12.5)
+                        .size(12.0)
                         .color(p.muted),
                     )
                     .wrap(),
@@ -2475,7 +2411,7 @@ impl HealthHubApp {
                                         .map(|v| format!("{v:.1}/min"))
                                         .unwrap_or_else(|| "–".into()),
                                 ))
-                                .size(12.0)
+                                .size(11.5)
                                 .color(p.ink_mid),
                             )
                             .wrap(),
@@ -2485,19 +2421,19 @@ impl HealthHubApp {
                 ui.add_space(8.0);
                 p.sleep_stage_bar(ui, &b);
                 ui.add_space(8.0);
-                if p.arrow_link_button(ui, "Sleep history").clicked() {
+                if p.wabi_link_button(ui, "Sleep architecture").clicked() {
                     self.tab = Tab::Sleep;
                 }
             } else {
                 ui.label(
                     RichText::new("No sleep session recorded yet.")
-                        .size(13.5)
+                        .size(13.0)
                         .color(p.muted),
                 );
             }
         });
 
-        // 3. Xiaomi S400 Scale Hero Card
+        // 4. Xiaomi S400 Scale Hero Card
         let profile = self.store.profile();
         let age = profile.age_on(today);
         let latest_meas = self.store.latest_measurement().cloned();
@@ -2509,11 +2445,11 @@ impl HealthHubApp {
 
         p.card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                p.eyebrow(ui, "BODY COMPOSITION • XIAOMI S400");
+                p.eyebrow(ui, "SCALE • XIAOMI S400");
                 let resp = if self.bridge.scanning {
-                    p.icon_button(ui, Icon::Stop, "Scanning…", Some(p.red))
+                    p.wabi_button(ui, "Stop Scan", BtnStyle::Danger)
                 } else {
-                    p.icon_button(ui, Icon::Radar, "Scan Scale", None)
+                    p.wabi_button(ui, "Scan Scale", BtnStyle::Subtle)
                 };
                 if resp.clicked() {
                     let next = !self.bridge.scanning;
@@ -2522,12 +2458,8 @@ impl HealthHubApp {
             });
 
             if self.bridge.scanning {
-                ui.add_space(2.0);
-                p.pill_badge(
-                    ui,
-                    "BLE active — step on your S400 barefoot",
-                    p.red,
-                );
+                ui.add_space(3.0);
+                p.hanko_badge(ui, "LISTENING — STEP ON BAREFOOT", p.red);
             }
 
             if let Some(m) = latest_meas {
@@ -2536,27 +2468,23 @@ impl HealthHubApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!("{:.1} kg", c.weight_kg))
-                            .font(FontId::proportional(29.0))
+                            .font(FontId::proportional(27.0))
                             .strong()
                             .color(p.text),
                     );
                     if let Some(prev) = prev_meas {
                         let diff = c.weight_kg - prev.weight_kg;
-                        let delta_col = if diff.abs() < 0.2 {
-                            p.muted
-                        } else {
-                            p.red
-                        };
-                        p.pill_badge(ui, &format!("{diff:+.1} kg vs prev"), delta_col);
+                        let delta_col = if diff.abs() < 0.2 { p.muted } else { p.red };
+                        p.hanko_badge(ui, &format!("{diff:+.1} kg vs prev"), delta_col);
                     }
                     ui.label(
                         RichText::new(Self::fmt_short_time(m.time_ms))
-                            .size(12.0)
+                            .size(11.5)
                             .color(p.muted),
                     );
                 });
 
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 let summary_line = format!(
                     "Body Fat {} • Muscle {} • Visceral {} • BMI {:.1}",
                     c.body_fat_pct
@@ -2571,7 +2499,7 @@ impl HealthHubApp {
                     c.bmi
                 );
                 ui.add(
-                    egui::Label::new(RichText::new(summary_line).size(12.5).color(p.ink_mid))
+                    egui::Label::new(RichText::new(summary_line).size(12.0).color(p.ink_mid))
                         .wrap(),
                 );
                 ui.add_space(8.0);
@@ -2615,31 +2543,33 @@ impl HealthHubApp {
                 }
 
                 ui.add_space(8.0);
-                if p.arrow_link_button(ui, "All body metrics & log").clicked() {
+                if p.wabi_link_button(ui, "Body & Scale details").clicked() {
                     self.tab = Tab::Body;
+                    self.body_sub_tab = BodySubTab::Scale;
                 }
             } else {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new("No weigh-ins yet. Tap 'Scan Scale' above or log manually.")
-                        .size(13.5)
+                        .size(13.0)
                         .color(p.muted),
                 );
                 ui.add_space(6.0);
-                if p.arrow_link_button(ui, "Open Body & Scale").clicked() {
+                if p.wabi_link_button(ui, "Open Body & Scale").clicked() {
                     self.tab = Tab::Body;
+                    self.body_sub_tab = BodySubTab::Scale;
                 }
             }
         });
 
-        // 4. Top Insights
+        // 5. Top Insights
         let report = self.get_report(Period::Week);
         if !report.recommendations.is_empty() {
             p.section_header(ui, "Top Insights", Some("• Last 7 days"));
             for r in report.recommendations.iter().take(2) {
                 p.recommendation_card(ui, r);
             }
-            if p.arrow_link_button(
+            if p.wabi_link_button(
                 ui,
                 &format!(
                     "See all {} insights & report",
@@ -2653,665 +2583,51 @@ impl HealthHubApp {
         }
     }
 
-    /// Updates a chart's selected point index when the user touches or slides on the plot.
-    fn update_chart_touch_selection(
-        ui: &Ui,
-        plot_resp: &egui_plot::PlotResponse<()>,
-        len: usize,
-        selected: &mut Option<usize>,
-    ) -> usize {
-        if len == 0 {
-            return 0;
-        }
-        let touching = ui.ctx().input(|i| i.pointer.any_down() || i.pointer.any_pressed());
-        if touching {
-            if let Some(pos) = ui.ctx().pointer_latest_pos() {
-                if plot_resp.response.rect.contains(pos) {
-                    let pt = plot_resp.transform.value_from_position(pos);
-                    let idx = pt.x.round().clamp(0.0, (len - 1) as f64) as usize;
-                    if *selected != Some(idx) {
-                        *selected = Some(idx);
-                        ui.ctx().request_repaint();
-                    }
-                }
-            }
-        }
-        selected.map(|i| i.min(len - 1)).unwrap_or(len - 1)
-    }
-
     // -----------------------------------------------------------------------
-    // Activity Tab
-    // -----------------------------------------------------------------------
-
-    fn ui_activity(&mut self, ui: &mut Ui) {
-        let p = self.pal();
-        p.section_header(ui, "Activity & Heart", Some("• Google Fitbit Air"));
-
-        if self.store.days.is_empty() {
-            p.card(ui, |ui| {
-                ui.label(
-                    RichText::new("No daily Fitbit Air data synced yet. Tap Sync in the header.")
-                        .color(p.muted),
-                );
-            });
-            return;
-        }
-
-        let days: Vec<_> = self.store.days.values().cloned().collect();
-        let steps_slice: Vec<_> = days
-            .iter()
-            .rev()
-            .take(14)
-            .cloned()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-
-        // 14-day KPI overview strip
-        let step_vals: Vec<f64> = steps_slice
-            .iter()
-            .filter_map(|d| d.steps.filter(|&s| s > 0).map(|s| s as f64))
-            .collect();
-        let avg_steps = (!step_vals.is_empty())
-            .then(|| step_vals.iter().sum::<f64>() / step_vals.len() as f64);
-        let goal_days = step_vals.iter().filter(|&&s| s >= 10_000.0).count();
-        let rhr_vals: Vec<f64> = steps_slice.iter().filter_map(|d| d.resting_hr).collect();
-        let avg_rhr =
-            (!rhr_vals.is_empty()).then(|| rhr_vals.iter().sum::<f64>() / rhr_vals.len() as f64);
-        let hrv_vals: Vec<f64> = steps_slice.iter().filter_map(|d| d.hrv_rmssd).collect();
-        let avg_hrv =
-            (!hrv_vals.is_empty()).then(|| hrv_vals.iter().sum::<f64>() / hrv_vals.len() as f64);
-
-        p.card(ui, |ui| {
-            p.eyebrow(ui, "LAST 14 DAYS SUMMARY");
-            ui.add_space(6.0);
-            let s_val = avg_steps
-                .map(|v| Self::fmt_thousands(v.round() as u64))
-                .unwrap_or_else(|| "–".into());
-            let g_val = format!("{goal_days} / {}", steps_slice.len());
-            let r_val = avg_rhr
-                .map(|v| format!("{v:.0} bpm"))
-                .unwrap_or_else(|| "–".into());
-            let h_val = avg_hrv
-                .map(|v| format!("{v:.0} ms"))
-                .unwrap_or_else(|| "–".into());
-
-            Palette::two_col_row(
-                ui,
-                |ui| p.kpi_tile(ui, "Avg Steps / Day", &s_val, None),
-                |ui| p.kpi_tile(ui, "10k Goal Days", &g_val, None),
-            );
-            ui.add_space(8.0);
-            Palette::two_col_row(
-                ui,
-                |ui| p.kpi_tile(ui, "Avg Resting HR", &r_val, None),
-                |ui| p.kpi_tile(ui, "Avg HRV (RMSSD)", &h_val, None),
-            );
-        });
-
-        // Daily Steps Chart (Last 14 Days)
-        p.card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Daily Steps (14d)").size(15.5).strong());
-                ui.label(
-                    RichText::new("• Touch chart to inspect")
-                        .size(11.5)
-                        .color(p.muted),
-                );
-            });
-            p.legend_dots(
-                ui,
-                &[
-                    (">=10k goal", p.text),
-                    ("7.5k–10k", p.ink_mid),
-                    ("<7.5k", p.track),
-                    ("Selected", p.red),
-                ],
-            );
-
-            let sel_steps = self
-                .selected_steps_idx
-                .map(|i| i.min(steps_slice.len().saturating_sub(1)))
-                .unwrap_or_else(|| steps_slice.len().saturating_sub(1));
-
-            let bars: Vec<Bar> = steps_slice
-                .iter()
-                .enumerate()
-                .map(|(i, d)| {
-                    let s = d.steps.unwrap_or(0) as f64;
-                    let is_sel = i == sel_steps;
-                    let base_col = if s >= 10_000.0 {
-                        p.text
-                    } else if s >= 7_500.0 {
-                        p.ink_mid
-                    } else {
-                        p.track
-                    };
-                    Bar::new(i as f64, s)
-                        .width(0.62)
-                        .fill(if is_sel { p.red } else { base_col })
-                })
-                .collect();
-
-            let plot_w = ui.available_width().max(200.0);
-            let plot_resp = Plot::new("steps_plot")
-                .width(plot_w)
-                .height(170.0)
-                .allow_zoom(false)
-                .allow_drag(false)
-                .allow_scroll(false)
-                .show_x(false)
-                .show_y(false)
-                .show_grid([false, true])
-                .show_axes([false, true])
-                .label_formatter(|_, _| String::new())
-                .show(ui, |plot_ui| {
-                    plot_ui.hline(
-                        HLine::new(10_000.0)
-                            .color(p.red.gamma_multiply(0.45))
-                            .width(1.2_f32),
-                    );
-                    plot_ui.bar_chart(BarChart::new(bars));
-                    plot_ui.vline(
-                        VLine::new(sel_steps as f64)
-                            .color(p.red.gamma_multiply(0.45))
-                            .width(1.5_f32),
-                    );
-                });
-
-            let active_idx = Self::update_chart_touch_selection(
-                ui,
-                &plot_resp,
-                steps_slice.len(),
-                &mut self.selected_steps_idx,
-            );
-            if let Some(d) = steps_slice.get(active_idx) {
-                let steps_str = format!(
-                    "{} steps",
-                    d.steps
-                        .map(Self::fmt_thousands)
-                        .unwrap_or_else(|| "0".into())
-                );
-                let details = format!(
-                    "Distance {} • Active {} • Exercise {}{}",
-                    d.distance_m
-                        .map(|m| format!("{:.2} km", m / 1000.0))
-                        .unwrap_or_else(|| "–".into()),
-                    d.active_kcal
-                        .map(|k| format!("{k:.0} kcal"))
-                        .unwrap_or_else(|| "–".into()),
-                    d.exercise_min
-                        .map(|m| format!("{m:.0} min"))
-                        .unwrap_or_else(|| "–".into()),
-                    d.total_kcal
-                        .map(|k| format!(" • Total {k:.0} kcal"))
-                        .unwrap_or_default(),
-                );
-                ui.add_space(6.0);
-                p.chart_readout_bar(ui, &Self::fmt_weekday_date(d.date), &steps_str, &details);
-            }
-        });
-
-        // Heart & Recovery Chart (filtered cleanly per selected metric)
-        let heart_slice: Vec<_> = days
-            .iter()
-            .filter(|d| {
-                if self.heart_show_hrv {
-                    d.hrv_rmssd.is_some()
-                } else {
-                    d.resting_hr.is_some()
-                }
-            })
-            .rev()
-            .take(21)
-            .cloned()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-
-        p.card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Heart & Recovery (21d)").size(15.5).strong());
-                if p.segmented_control(
-                    ui,
-                    &[(false, "Resting HR"), (true, "HRV")],
-                    &mut self.heart_show_hrv,
-                ) {
-                    self.selected_heart_idx = None;
-                    ui.ctx().request_repaint();
-                }
-            });
-
-            if heart_slice.is_empty() {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(if self.heart_show_hrv {
-                        "No HRV (RMSSD) records synced yet."
-                    } else {
-                        "No resting heart rate records synced yet."
-                    })
-                    .size(13.0)
-                    .color(p.muted),
-                );
-            } else {
-                let sel_heart = self
-                    .selected_heart_idx
-                    .map(|i| i.min(heart_slice.len() - 1))
-                    .unwrap_or(heart_slice.len() - 1);
-
-                let pts_vec: Vec<[f64; 2]> = heart_slice
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, d)| {
-                        let val = if self.heart_show_hrv {
-                            d.hrv_rmssd
-                        } else {
-                            d.resting_hr
-                        };
-                        val.map(|v| [i as f64, v])
-                    })
-                    .collect();
-
-                let sel_pt: Vec<[f64; 2]> = pts_vec
-                    .iter()
-                    .copied()
-                    .filter(|pt| (pt[0] - sel_heart as f64).abs() < 0.5)
-                    .collect();
-
-                let line_col = if self.heart_show_hrv {
-                    p.ink_mid
-                } else {
-                    p.text
-                };
-
-                let plot_w = ui.available_width().max(200.0);
-                let plot_resp = Plot::new("heart_plot")
-                    .width(plot_w)
-                    .height(165.0)
-                    .allow_zoom(false)
-                    .allow_drag(false)
-                    .allow_scroll(false)
-                    .show_x(false)
-                    .show_y(false)
-                    .show_grid([false, true])
-                    .show_axes([false, true])
-                    .label_formatter(|_, _| String::new())
-                    .show(ui, |plot_ui| {
-                        plot_ui.line(
-                            Line::new(PlotPoints::from(pts_vec.clone()))
-                                .color(line_col)
-                                .width(2.2_f32),
-                        );
-                        plot_ui.points(
-                            Points::new(PlotPoints::from(pts_vec))
-                                .color(line_col)
-                                .radius(3.4_f32),
-                        );
-                        plot_ui.vline(
-                            VLine::new(sel_heart as f64)
-                                .color(p.red.gamma_multiply(0.45))
-                                .width(1.5_f32),
-                        );
-                        if !sel_pt.is_empty() {
-                            plot_ui.points(
-                                Points::new(PlotPoints::from(sel_pt))
-                                    .color(p.red)
-                                    .radius(6.2_f32),
-                            );
-                        }
-                    });
-
-                let active_idx = Self::update_chart_touch_selection(
-                    ui,
-                    &plot_resp,
-                    heart_slice.len(),
-                    &mut self.selected_heart_idx,
-                );
-                if let Some(d) = heart_slice.get(active_idx) {
-                    let primary = if self.heart_show_hrv {
-                        d.hrv_rmssd
-                            .map(|v| format!("HRV {v:.0} ms"))
-                            .unwrap_or_else(|| "HRV –".into())
-                    } else {
-                        d.resting_hr
-                            .map(|v| format!("RHR {v:.0} bpm"))
-                            .unwrap_or_else(|| "RHR –".into())
-                    };
-                    let mut details = format!(
-                        "RHR {} • HRV {}",
-                        d.resting_hr
-                            .map(|v| format!("{v:.0} bpm"))
-                            .unwrap_or_else(|| "–".into()),
-                        d.hrv_rmssd
-                            .map(|v| format!("{v:.0} ms"))
-                            .unwrap_or_else(|| "–".into()),
-                    );
-                    if let (Some(min_h), Some(max_h)) = (d.min_hr, d.max_hr) {
-                        details.push_str(&format!(" • HR {min_h:.0}–{max_h:.0}"));
-                    }
-                    if let Some(spo2) = d.spo2_avg {
-                        details.push_str(&format!(" • SpO2 {spo2:.1}%"));
-                    }
-                    ui.add_space(6.0);
-                    p.chart_readout_bar(ui, &Self::fmt_weekday_date(d.date), &primary, &details);
-                }
-            }
-        });
-
-        p.section_header(ui, "Recent Days", Some("• Last 14 days"));
-        for d in days.iter().rev().take(14) {
-            let steps_col = match d.steps {
-                Some(s) if s >= 10_000 => p.good,
-                Some(s) if s >= 7_500 => p.primary,
-                _ => p.muted,
-            };
-            p.card(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(Self::fmt_weekday_date(d.date))
-                            .size(15.0)
-                            .strong(),
-                    );
-                    p.pill_badge(
-                        ui,
-                        &format!(
-                            "{} steps",
-                            d.steps
-                                .map(Self::fmt_thousands)
-                                .unwrap_or_else(|| "–".into())
-                        ),
-                        steps_col,
-                    );
-                });
-                ui.add_space(2.0);
-                let mut line1 = format!(
-                    "{} • Active {} • Ex {}",
-                    d.distance_m
-                        .map(|v| format!("{:.1} km", v / 1000.0))
-                        .unwrap_or_else(|| "–".into()),
-                    d.active_kcal
-                        .map(|v| format!("{v:.0} kcal"))
-                        .unwrap_or_else(|| "–".into()),
-                    d.exercise_min
-                        .map(|v| format!("{v:.0}m"))
-                        .unwrap_or_else(|| "–".into()),
-                );
-                if let Some(tot) = d.total_kcal {
-                    line1.push_str(&format!(" (Total {tot:.0})"));
-                }
-                ui.label(RichText::new(line1).size(12.5).color(p.muted));
-
-                let mut line2 = format!(
-                    "RHR {} • HRV {}",
-                    d.resting_hr
-                        .map(|v| format!("{v:.0} bpm"))
-                        .unwrap_or_else(|| "–".into()),
-                    d.hrv_rmssd
-                        .map(|v| format!("{v:.0} ms"))
-                        .unwrap_or_else(|| "–".into()),
-                );
-                if let Some(spo2) = d.spo2_avg {
-                    line2.push_str(&format!(" • SpO2 {spo2:.1}%"));
-                }
-                if let Some(rr) = d.resp_rate {
-                    line2.push_str(&format!(" • Resp {rr:.1}/m"));
-                }
-                ui.label(RichText::new(line2).size(12.5).color(p.info));
-            });
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Sleep Tab
-    // -----------------------------------------------------------------------
-
-    fn ui_sleep(&mut self, ui: &mut Ui) {
-        let p = self.pal();
-        p.section_header(ui, "Sleep & Recovery", Some("• Google Fitbit Air"));
-
-        if self.store.sleep.is_empty() {
-            p.card(ui, |ui| {
-                ui.label(RichText::new("No sleep sessions synced yet.").color(p.muted));
-            });
-            return;
-        }
-
-        let recent: Vec<_> = self
-            .store
-            .sleep
-            .iter()
-            .rev()
-            .take(14)
-            .cloned()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-
-        // 14-night KPI summary card
-        let asleep_mins: Vec<f64> = recent.iter().map(|s| s.breakdown().asleep_min).collect();
-        let avg_asleep = (!asleep_mins.is_empty())
-            .then(|| asleep_mins.iter().sum::<f64>() / asleep_mins.len() as f64);
-        let target_nights = asleep_mins
-            .iter()
-            .filter(|&&m| (420.0..=540.0).contains(&m))
-            .count();
-        let effs: Vec<f64> = recent
-            .iter()
-            .filter_map(|s| {
-                let b = s.breakdown();
-                (b.in_bed_min > 1.0).then_some((b.asleep_min / b.in_bed_min * 100.0).min(100.0))
-            })
-            .collect();
-        let avg_eff = (!effs.is_empty()).then(|| effs.iter().sum::<f64>() / effs.len() as f64);
-        // Circular average for bedtime (minutes shifted relative to 18:00)
-        let bed_mins: Vec<f64> = recent
-            .iter()
-            .map(|s| {
-                let mut m = s.bedtime_min.rem_euclid(1440) as f64;
-                if m < 720.0 {
-                    m += 1440.0;
-                }
-                m
-            })
-            .collect();
-        let avg_bed =
-            (!bed_mins.is_empty()).then(|| bed_mins.iter().sum::<f64>() / bed_mins.len() as f64);
-
-        p.card(ui, |ui| {
-            p.eyebrow(ui, "LAST 14 NIGHTS SUMMARY");
-            ui.add_space(6.0);
-            let a_val = avg_asleep
-                .map(reports::fmt_hours)
-                .unwrap_or_else(|| "–".into());
-            let t_val = format!("{target_nights} / {}", recent.len());
-            let b_val = avg_bed
-                .map(reports::fmt_clock)
-                .unwrap_or_else(|| "–".into());
-            let e_val = avg_eff
-                .map(|v| format!("{v:.0}%"))
-                .unwrap_or_else(|| "–".into());
-
-            Palette::two_col_row(
-                ui,
-                |ui| p.kpi_tile(ui, "Avg Asleep", &a_val, None),
-                |ui| p.kpi_tile(ui, "7–9h Target Nights", &t_val, None),
-            );
-            ui.add_space(8.0);
-            Palette::two_col_row(
-                ui,
-                |ui| p.kpi_tile(ui, "Avg Bedtime", &b_val, None),
-                |ui| p.kpi_tile(ui, "Avg Efficiency", &e_val, None),
-            );
-        });
-
-        p.card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Sleep Duration (14 Nights)").size(15.5).strong());
-                ui.label(
-                    RichText::new("• Touch chart to inspect")
-                        .size(11.5)
-                        .color(p.muted),
-                );
-            });
-            p.legend_dots(
-                ui,
-                &[
-                    ("7–9h target", p.text),
-                    ("6–7h", p.ink_mid),
-                    ("<6h", p.track),
-                    ("Selected", p.red),
-                ],
-            );
-
-            let sel_sleep = self
-                .selected_sleep_idx
-                .map(|i| i.min(recent.len().saturating_sub(1)))
-                .unwrap_or_else(|| recent.len().saturating_sub(1));
-
-            let bars: Vec<Bar> = recent
-                .iter()
-                .enumerate()
-                .map(|(i, s)| {
-                    let hrs = s.breakdown().asleep_min / 60.0;
-                    let is_sel = i == sel_sleep;
-                    let base_col = if (7.0..=9.0).contains(&hrs) {
-                        p.text
-                    } else if hrs >= 6.0 {
-                        p.ink_mid
-                    } else {
-                        p.track
-                    };
-                    Bar::new(i as f64, hrs)
-                        .width(0.62)
-                        .fill(if is_sel { p.red } else { base_col })
-                })
-                .collect();
-
-            let plot_w = ui.available_width().max(200.0);
-            let plot_resp = Plot::new("sleep_plot")
-                .width(plot_w)
-                .height(170.0)
-                .allow_zoom(false)
-                .allow_drag(false)
-                .allow_scroll(false)
-                .show_x(false)
-                .show_y(false)
-                .show_grid([false, true])
-                .show_axes([false, true])
-                .label_formatter(|_, _| String::new())
-                .show(ui, |plot_ui| {
-                    plot_ui.hline(
-                        HLine::new(7.0)
-                            .color(p.red.gamma_multiply(0.45))
-                            .width(1.2_f32),
-                    );
-                    plot_ui.hline(
-                        HLine::new(9.0)
-                            .color(p.muted.gamma_multiply(0.35))
-                            .width(1.0_f32),
-                    );
-                    plot_ui.bar_chart(BarChart::new(bars));
-                    plot_ui.vline(
-                        VLine::new(sel_sleep as f64)
-                            .color(p.red.gamma_multiply(0.45))
-                            .width(1.5_f32),
-                    );
-                });
-
-            let active_idx = Self::update_chart_touch_selection(
-                ui,
-                &plot_resp,
-                recent.len(),
-                &mut self.selected_sleep_idx,
-            );
-            if let Some(s) = recent.get(active_idx) {
-                let b = s.breakdown();
-                let eff = if b.in_bed_min > 1.0 {
-                    (b.asleep_min / b.in_bed_min * 100.0).min(100.0)
-                } else {
-                    100.0
-                };
-                let primary = format!("{} asleep", reports::fmt_hours(b.asleep_min));
-                let details = format!(
-                    "Bed {} • Eff {:.0}% • Deep {:.0}m • REM {:.0}m • Light {:.0}m • Awake {:.0}m",
-                    reports::fmt_clock(s.bedtime_min as f64),
-                    eff,
-                    b.deep_min,
-                    b.rem_min,
-                    b.light_min,
-                    b.awake_min,
-                );
-                ui.add_space(6.0);
-                p.chart_readout_bar(ui, &Self::fmt_weekday_date(s.date), &primary, &details);
-            }
-        });
-
-        p.section_header(ui, "Recent Nights", Some("• Last 14 nights"));
-        for s in self.store.sleep.iter().rev().take(14) {
-            let b = s.breakdown();
-            let eff = if b.in_bed_min > 1.0 {
-                (b.asleep_min / b.in_bed_min * 100.0).min(100.0)
-            } else {
-                100.0
-            };
-            let hrs = b.asleep_min / 60.0;
-            let dur_col = if (7.0..=9.0).contains(&hrs) {
-                p.good
-            } else if hrs >= 6.0 {
-                p.primary
-            } else {
-                p.warn
-            };
-
-            p.card(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(Self::fmt_weekday_date(s.date))
-                            .size(15.0)
-                            .strong(),
-                    );
-                    p.pill_badge(ui, &reports::fmt_hours(b.asleep_min), dur_col);
-                    p.pill_badge(ui, &format!("{eff:.0}% eff."), p.muted);
-                });
-                ui.label(
-                    RichText::new(format!(
-                        "Bedtime {} • Total in bed {}",
-                        reports::fmt_clock(s.bedtime_min as f64),
-                        reports::fmt_hours(b.in_bed_min)
-                    ))
-                    .size(12.5)
-                    .color(p.muted),
-                );
-                ui.add_space(6.0);
-                p.sleep_stage_bar(ui, &b);
-            });
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Body (Xiaomi S400) Tab
+    // Unified Body Tab (Scale S400 + Activity & Heart)
     // -----------------------------------------------------------------------
 
     fn ui_body(&mut self, ui: &mut Ui) {
+        let p = self.pal();
+        p.section_header(
+            ui,
+            "Body & Activity",
+            Some(match self.body_sub_tab {
+                BodySubTab::Scale => "• Xiaomi S400",
+                BodySubTab::Activity => "• Google Fitbit Air",
+            }),
+        );
+
+        p.segmented_control(
+            ui,
+            &[
+                (BodySubTab::Scale, "Scale S400"),
+                (BodySubTab::Activity, "Activity & Heart"),
+            ],
+            &mut self.body_sub_tab,
+        );
+
+        match self.body_sub_tab {
+            BodySubTab::Scale => self.ui_body_scale(ui),
+            BodySubTab::Activity => self.ui_body_activity(ui),
+        }
+    }
+
+    fn ui_body_scale(&mut self, ui: &mut Ui) {
         let p = self.pal();
         let today = Local::now().date_naive();
         let profile = self.store.profile();
         let age = profile.age_on(today);
 
-        p.section_header(ui, "Body & Scale", Some("• Xiaomi S400"));
-
         // Live BLE card + Manual Weigh-in
         p.card(ui, |ui| {
-            p.eyebrow(ui, "WEIGH-IN");
-            ui.add_space(4.0);
+            p.eyebrow(ui, "LIVE WEIGH-IN • BLE 0XFE95");
+            ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 let scan_resp = if self.bridge.scanning {
-                    p.icon_button(ui, Icon::Stop, "Stop Scale Scan", Some(p.good))
+                    p.wabi_button(ui, "Stop Scale Scan", BtnStyle::Danger)
                 } else {
-                    p.icon_button(ui, Icon::Radar, "Start Scale Scan", Some(p.primary))
+                    p.wabi_button(ui, "Start Scale Scan", BtnStyle::PrimaryRed)
                 };
                 if scan_resp.clicked() {
                     let next = !self.bridge.scanning;
@@ -3319,7 +2635,7 @@ impl HealthHubApp {
                 }
 
                 if self.store.settings.bindkey.trim().len() != 32
-                    && p.icon_button(ui, Icon::Key, "Set Bindkey", Some(p.warn))
+                    && p.wabi_button(ui, "Set Bindkey", BtnStyle::Subtle)
                         .clicked()
                 {
                     self.tab = Tab::Settings;
@@ -3328,7 +2644,7 @@ impl HealthHubApp {
 
             if self.bridge.scanning {
                 ui.add_space(4.0);
-                p.pill_badge(ui, "Listening for S400 — step on barefoot", p.good);
+                p.hanko_badge(ui, "LISTENING — STEP ON BAREFOOT", p.red);
             }
 
             if self.store.settings.bindkey.trim().len() != 32 {
@@ -3338,7 +2654,7 @@ impl HealthHubApp {
                         RichText::new(
                             "Paste your 32-character BLE bindkey in Settings to decrypt live S400 broadcasts.",
                         )
-                        .size(12.5)
+                        .size(12.0)
                         .color(p.warn),
                     )
                     .wrap(),
@@ -3351,7 +2667,7 @@ impl HealthHubApp {
                             "Last S400 signal: {mac} ({rssi} dBm) • Decoded packets: {}",
                             self.assembler.packets_seen
                         ))
-                        .size(12.5)
+                        .size(12.0)
                         .color(p.muted),
                     )
                     .wrap(),
@@ -3405,7 +2721,7 @@ impl HealthHubApp {
 
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
-                    if p.icon_button(ui, Icon::Plus, "Save Weigh-in", Some(p.primary))
+                    if p.wabi_button(ui, "Save Weigh-in", BtnStyle::PrimaryRed)
                         .clicked()
                     {
                         match self.manual_weight.trim().parse::<f32>() {
@@ -3437,7 +2753,7 @@ impl HealthHubApp {
                         }
                     }
 
-                    if p.icon_button(ui, Icon::Sparkle, "Simulate S400", None)
+                    if p.wabi_button(ui, "Simulate S400", BtnStyle::Subtle)
                         .clicked()
                     {
                         let (mac, key) = self.bridge.simulate_s400_broadcast();
@@ -3463,7 +2779,7 @@ impl HealthHubApp {
             } else {
                 None
             };
-            p.section_header(ui, "Latest Body Composition", None);
+            p.section_header(ui, "Latest Composition", None);
             Self::ui_body_detail_card(p, ui, &m, prev, &c, &profile, age);
         }
 
@@ -3480,7 +2796,6 @@ impl HealthHubApp {
                 .rev()
                 .collect();
 
-            // When Body Fat (%) is active, only include measurements that actually have body fat
             let plot_items: Vec<(ScaleMeasurement, BodyComposition)> = scale_copy
                 .iter()
                 .filter_map(|m| {
@@ -3496,7 +2811,7 @@ impl HealthHubApp {
             p.card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
-                    ui.label(RichText::new("Scale Trend").size(15.5).strong());
+                    p.eyebrow(ui, "SCALE TREND");
                     if p.segmented_control(
                         ui,
                         &[(false, "Weight (kg)"), (true, "Body Fat (%)")],
@@ -3518,77 +2833,22 @@ impl HealthHubApp {
                         .wrap(),
                     );
                 } else {
-                    let sel_body = self
-                        .selected_body_idx
-                        .map(|i| i.min(plot_items.len() - 1))
-                        .unwrap_or(plot_items.len() - 1);
-
-                    let pts_vec: Vec<[f64; 2]> = plot_items
+                    ui.add_space(6.0);
+                    let pts: Vec<(String, f64)> = plot_items
                         .iter()
-                        .enumerate()
-                        .filter_map(|(i, (m, c))| {
+                        .filter_map(|(m, c)| {
                             let y = if self.body_show_bf {
                                 c.body_fat_pct? as f64
                             } else {
                                 m.weight_kg as f64
                             };
-                            Some([i as f64, y])
+                            Some((Self::fmt_compact_date(m.time_ms), y))
                         })
                         .collect();
-
-                    let sel_pt: Vec<[f64; 2]> = pts_vec
-                        .iter()
-                        .copied()
-                        .filter(|pt| (pt[0] - sel_body as f64).abs() < 0.5)
-                        .collect();
-
-                    let line_col = if self.body_show_bf {
-                        p.ink_mid
-                    } else {
-                        p.text
-                    };
-
-                    let plot_w = ui.available_width().max(200.0);
-                    let plot_resp = Plot::new("body_plot")
-                        .width(plot_w)
-                        .height(165.0)
-                        .allow_zoom(false)
-                        .allow_drag(false)
-                        .allow_scroll(false)
-                        .show_x(false)
-                        .show_y(false)
-                        .show_grid([false, true])
-                        .show_axes([false, true])
-                        .label_formatter(|_, _| String::new())
-                        .show(ui, |plot_ui| {
-                            plot_ui.line(
-                                Line::new(PlotPoints::from(pts_vec.clone()))
-                                    .color(line_col)
-                                    .width(2.2_f32),
-                            );
-                            plot_ui.points(
-                                Points::new(PlotPoints::from(pts_vec))
-                                    .color(line_col)
-                                    .radius(3.6_f32),
-                            );
-                            plot_ui.vline(
-                                VLine::new(sel_body as f64)
-                                    .color(p.red.gamma_multiply(0.45))
-                                    .width(1.5_f32),
-                            );
-                            if !sel_pt.is_empty() {
-                                plot_ui.points(
-                                    Points::new(PlotPoints::from(sel_pt))
-                                        .color(p.red)
-                                        .radius(6.5_f32),
-                                );
-                            }
-                        });
-
-                    let active_idx = Self::update_chart_touch_selection(
+                    let active_idx = p.wabi_trend_line_chart(
                         ui,
-                        &plot_resp,
-                        plot_items.len(),
+                        &pts,
+                        1,
                         &mut self.selected_body_idx,
                     );
                     if let Some((m, c)) = plot_items.get(active_idx) {
@@ -3623,23 +2883,29 @@ impl HealthHubApp {
                 }
             });
 
-            p.section_header(ui, "Weigh-in History", Some("• Last 20"));
+            p.section_header(ui, "Weigh-in Ledger", Some("• Last 20"));
             let mut to_delete = None;
-            for m in self.store.scale.iter().rev().take(20) {
-                let c = bodycomp::compute(m, &profile, age);
-                let dt = Self::fmt_short_time(m.time_ms);
-                let (src_lbl, src_col) = match m.source {
-                    MeasurementSource::ScaleBle => ("S400", p.red),
-                    MeasurementSource::Manual => ("Manual", p.ink_mid),
-                    MeasurementSource::HealthConnect => ("HC", p.muted),
-                };
-                let confirming = self.confirm_delete_scale_ts == Some(m.time_ms);
-
-                p.card(ui, |ui| {
+            p.card(ui, |ui| {
+                let entries: Vec<_> = self.store.scale.iter().rev().take(20).collect();
+                for (idx, m) in entries.iter().enumerate() {
+                    if idx > 0 {
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                    }
+                    let c = bodycomp::compute(m, &profile, age);
+                    let dt = Self::fmt_short_time(m.time_ms);
+                    let (src_lbl, src_col) = match m.source {
+                        MeasurementSource::ScaleBle => ("S400", p.red),
+                        MeasurementSource::Manual => ("Manual", p.ink_mid),
+                        MeasurementSource::HealthConnect => ("HC", p.muted),
+                    };
+                    let confirming = self.confirm_delete_scale_ts == Some(m.time_ms);
                     let row_w = ui.available_width();
-                    let right_w = if confirming { 142.0 } else { 36.0 };
+                    let right_w = if confirming { 132.0 } else { 32.0 };
                     let left_w = (row_w - right_w - 6.0).max(120.0);
-                    ui.horizontal(|ui| {
+
+                    ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         ui.allocate_ui_with_layout(
                             Vec2::new(left_w, 0.0),
@@ -3650,20 +2916,44 @@ impl HealthHubApp {
                                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
                                     ui.label(
                                         RichText::new(format!("{:.1} kg", m.weight_kg))
-                                            .size(17.5)
+                                            .size(16.5)
                                             .strong()
                                             .color(p.text),
                                     );
                                     if let Some(bf) = c.body_fat_pct {
                                         ui.label(
                                             RichText::new(format!("• {bf:.1}%"))
-                                                .size(15.0)
+                                                .size(14.0)
                                                 .strong()
-                                                .color(p.primary),
+                                                .color(p.red),
                                         );
                                     }
-                                    p.pill_badge(ui, src_lbl, src_col);
+                                    p.hanko_badge(ui, src_lbl, src_col);
                                 });
+                                ui.label(RichText::new(dt).size(11.5).color(p.muted));
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!(
+                                            "BMI {:.1} • Muscle {} • Water {} • Visceral {} • HR {}",
+                                            c.bmi,
+                                            c.muscle_mass_kg
+                                                .map(|v| format!("{v:.1} kg"))
+                                                .unwrap_or_else(|| "–".into()),
+                                            c.water_pct
+                                                .map(|v| format!("{v:.1}%"))
+                                                .unwrap_or_else(|| "–".into()),
+                                            c.visceral_fat
+                                                .map(|v| format!("Lv {v:.0}"))
+                                                .unwrap_or_else(|| "–".into()),
+                                            m.heart_rate
+                                                .map(|v| format!("{v} bpm"))
+                                                .unwrap_or_else(|| "–".into()),
+                                        ))
+                                        .size(11.5)
+                                        .color(p.ink_mid),
+                                    )
+                                    .wrap(),
+                                );
                             },
                         );
                         ui.allocate_ui_with_layout(
@@ -3672,45 +2962,21 @@ impl HealthHubApp {
                             |ui| {
                                 ui.set_max_width(right_w);
                                 if confirming {
-                                    if p.trash_button(ui, "Delete").clicked() {
+                                    if p.wabi_button(ui, "Delete", BtnStyle::Danger).clicked() {
                                         to_delete = Some(m.time_ms);
                                         self.confirm_delete_scale_ts = None;
                                     }
-                                    if ui.button(RichText::new("Cancel").size(12.5)).clicked() {
+                                    if p.wabi_button(ui, "No", BtnStyle::Subtle).clicked() {
                                         self.confirm_delete_scale_ts = None;
                                     }
-                                } else if p.delete_icon_button(ui).clicked() {
+                                } else if p.delete_x_button(ui).clicked() {
                                     self.confirm_delete_scale_ts = Some(m.time_ms);
                                 }
                             },
                         );
                     });
-                    ui.label(RichText::new(dt).size(12.0).color(p.muted));
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!(
-                                "BMI {:.1} • Muscle {} • Water {} • Visceral {} • HR {}",
-                                c.bmi,
-                                c.muscle_mass_kg
-                                    .map(|v| format!("{v:.1} kg"))
-                                    .unwrap_or_else(|| "–".into()),
-                                c.water_pct
-                                    .map(|v| format!("{v:.1}%"))
-                                    .unwrap_or_else(|| "–".into()),
-                                c.visceral_fat
-                                    .map(|v| format!("Lv {v:.0}"))
-                                    .unwrap_or_else(|| "–".into()),
-                                m.heart_rate
-                                    .map(|v| format!("{v} bpm"))
-                                    .unwrap_or_else(|| "–".into()),
-                            ))
-                            .size(12.5)
-                            .color(p.muted),
-                        )
-                        .wrap(),
-                    );
-                });
-            }
+                }
+            });
             if let Some(ts) = to_delete {
                 self.store.remove_measurement(ts);
                 self.save_store();
@@ -3754,15 +3020,11 @@ impl HealthHubApp {
                             ui.set_max_width(right_w);
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
-                                p.pill_badge(ui, &dt, p.muted);
+                                p.hanko_badge(ui, &dt, p.muted);
                                 if let Some(pm) = prev {
                                     let diff = c.weight_kg - pm.weight_kg;
-                                    let col = if diff.abs() < 0.2 {
-                                        p.muted
-                                    } else {
-                                        p.red
-                                    };
-                                    p.pill_badge(ui, &format!("{diff:+.1} kg"), col);
+                                    let col = if diff.abs() < 0.2 { p.muted } else { p.red };
+                                    p.hanko_badge(ui, &format!("{diff:+.1} kg"), col);
                                 }
                             });
                             ui.add_space(4.0);
@@ -3824,7 +3086,7 @@ impl HealthHubApp {
                     |ui| {
                         ui.label(
                             RichText::new(format!("{:.1} kg", c.weight_kg))
-                                .font(FontId::proportional(30.0))
+                                .font(FontId::proportional(28.0))
                                 .strong()
                                 .color(p.text),
                         );
@@ -3842,16 +3104,12 @@ impl HealthHubApp {
                     },
                     |ui| {
                         ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                            p.pill_badge(ui, &dt, p.muted);
+                            p.hanko_badge(ui, &dt, p.muted);
                             if let Some(pm) = prev {
                                 let diff = c.weight_kg - pm.weight_kg;
-                                let col = if diff.abs() < 0.2 {
-                                    p.muted
-                                } else {
-                                    p.red
-                                };
+                                let col = if diff.abs() < 0.2 { p.muted } else { p.red };
                                 ui.add_space(4.0);
-                                p.pill_badge(ui, &format!("{diff:+.1} kg vs prev"), col);
+                                p.hanko_badge(ui, &format!("{diff:+.1} kg vs prev"), col);
                             }
                         });
                     },
@@ -3915,59 +3173,514 @@ impl HealthHubApp {
                 p.wabi_range_ruler(ui, Some(vf_norm), ["1-4", "5-9", "10-14", "15+"], 1);
             }
 
-            ui.add_space(10.0);
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(6.0);
 
-            let lean_val = c
-                .lean_mass_kg
-                .map(|v| format!("{v:.1} kg"))
-                .unwrap_or_else(|| "–".into());
             let water_val = c
                 .water_pct
-                .map(|v| format!("{v:.1} %"))
+                .map(|v| format!("{v:.1}%"))
                 .unwrap_or_else(|| "–".into());
-            Palette::two_col_row(
-                ui,
-                |ui| p.kpi_tile(ui, "Lean Mass", &lean_val, None),
-                |ui| p.kpi_tile(ui, "Body Water", &water_val, None),
-            );
-            ui.add_space(8.0);
-
             let bmr_val = c
                 .bmr_kcal
-                .map(|v| format!("{v:.0} kcal"))
+                .map(|v| format!("{v:.0}"))
                 .unwrap_or_else(|| "–".into());
-            let bone_prot_val = format!(
-                "{} / {}",
-                c.bone_mass_kg
-                    .map(|v| format!("{v:.2} kg"))
-                    .unwrap_or_else(|| "–".into()),
-                c.protein_pct
-                    .map(|v| format!("{v:.1}%"))
-                    .unwrap_or_else(|| "–".into())
-            );
-            Palette::two_col_row(
+            let meta_val = c
+                .metabolic_age
+                .map(|a| format!("{a:.0} yrs"))
+                .unwrap_or_else(|| "–".into());
+            p.hairline_three_col(
                 ui,
-                |ui| p.kpi_tile(ui, "BMR (Daily Base)", &bmr_val, None),
-                |ui| p.kpi_tile(ui, "Bone / Protein", &bone_prot_val, None),
+                [
+                    ("Water", &water_val, "hydration", p.text),
+                    ("BMR", &bmr_val, "kcal/day", p.text),
+                    ("Metab. Age", &meta_val, "estimate", p.red),
+                ],
             );
 
             ui.add_space(8.0);
             let mut footer = format!(
-                "Scale HR: {} • Metabolic age: {}",
+                "Lean {} • Protein {} • Scale HR {}",
+                c.lean_mass_kg
+                    .map(|v| format!("{v:.1} kg"))
+                    .unwrap_or_else(|| "–".into()),
+                c.protein_pct
+                    .map(|v| format!("{v:.1}%"))
+                    .unwrap_or_else(|| "–".into()),
                 m.heart_rate
                     .map(|h| format!("{h} bpm"))
                     .unwrap_or_else(|| "–".into()),
-                c.metabolic_age
-                    .map(|a| format!("{a:.0} yrs"))
-                    .unwrap_or_else(|| "–".into())
             );
             if let (Some(z1), Some(z2)) = (m.impedance_low, m.impedance_high) {
                 footer.push_str(&format!(" • {z1:.0}/{z2:.0} Ω"));
             } else if let Some(z1) = m.impedance_low {
                 footer.push_str(&format!(" • {z1:.0} Ω"));
             }
-            ui.add(egui::Label::new(RichText::new(footer).size(12.0).color(p.muted)).wrap());
+            ui.add(egui::Label::new(RichText::new(footer).size(11.5).color(p.muted)).wrap());
         });
+    }
+
+    fn ui_body_activity(&mut self, ui: &mut Ui) {
+        let p = self.pal();
+
+        if self.store.days.is_empty() {
+            p.card(ui, |ui| {
+                ui.label(
+                    RichText::new("No daily Fitbit Air data synced yet. Tap Sync in the header.")
+                        .color(p.muted),
+                );
+            });
+            return;
+        }
+
+        let days: Vec<_> = self.store.days.values().cloned().collect();
+        let steps_slice: Vec<_> = days
+            .iter()
+            .rev()
+            .take(14)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+
+        // 14-day KPI overview in calm hairline split (zero nested boxes)
+        let step_vals: Vec<f64> = steps_slice
+            .iter()
+            .filter_map(|d| d.steps.filter(|&s| s > 0).map(|s| s as f64))
+            .collect();
+        let avg_steps = (!step_vals.is_empty())
+            .then(|| step_vals.iter().sum::<f64>() / step_vals.len() as f64);
+        let goal_days = step_vals.iter().filter(|&&s| s >= 10_000.0).count();
+        let rhr_vals: Vec<f64> = steps_slice.iter().filter_map(|d| d.resting_hr).collect();
+        let avg_rhr =
+            (!rhr_vals.is_empty()).then(|| rhr_vals.iter().sum::<f64>() / rhr_vals.len() as f64);
+        let hrv_vals: Vec<f64> = steps_slice.iter().filter_map(|d| d.hrv_rmssd).collect();
+        let avg_hrv =
+            (!hrv_vals.is_empty()).then(|| hrv_vals.iter().sum::<f64>() / hrv_vals.len() as f64);
+
+        p.card(ui, |ui| {
+            p.eyebrow(ui, "LAST 14 DAYS SUMMARY");
+            ui.add_space(8.0);
+            let s_val = avg_steps
+                .map(|v| Self::fmt_thousands(v.round() as u64))
+                .unwrap_or_else(|| "–".into());
+            let g_val = format!("{goal_days} / {}", steps_slice.len());
+            let r_val = avg_rhr
+                .map(|v| format!("{v:.0} bpm"))
+                .unwrap_or_else(|| "–".into());
+            let h_val = avg_hrv
+                .map(|v| format!("{v:.0} ms"))
+                .unwrap_or_else(|| "–".into());
+
+            p.hairline_v_split(
+                ui,
+                |ui| p.inline_stat(ui, "Avg Steps / Day", &s_val, None),
+                |ui| p.inline_stat(ui, "10k Goal Days", &g_val, None),
+            );
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            p.hairline_v_split(
+                ui,
+                |ui| p.inline_stat(ui, "Avg Resting HR", &r_val, None),
+                |ui| p.inline_stat(ui, "Avg HRV (RMSSD)", &h_val, None),
+            );
+        });
+
+        // Custom Wabi-Sabi Daily Steps Chart (14d)
+        p.card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                p.eyebrow(ui, "DAILY STEPS • 14D");
+                ui.label(
+                    RichText::new("Touch or slide to inspect")
+                        .size(11.0)
+                        .color(p.muted),
+                );
+            });
+            ui.add_space(4.0);
+            p.legend_dots(
+                ui,
+                &[
+                    (">=10k goal", p.text),
+                    ("7.5k–10k", p.ink_mid),
+                    ("<7.5k", p.track),
+                ],
+            );
+            ui.add_space(4.0);
+
+            let active_idx =
+                p.wabi_steps_column_chart(ui, &steps_slice, &mut self.selected_steps_idx);
+            if let Some(d) = steps_slice.get(active_idx) {
+                let steps_str = format!(
+                    "{} steps",
+                    d.steps
+                        .map(Self::fmt_thousands)
+                        .unwrap_or_else(|| "0".into())
+                );
+                let details = format!(
+                    "Distance {} • Active {} • Exercise {}{}",
+                    d.distance_m
+                        .map(|m| format!("{:.2} km", m / 1000.0))
+                        .unwrap_or_else(|| "–".into()),
+                    d.active_kcal
+                        .map(|k| format!("{k:.0} kcal"))
+                        .unwrap_or_else(|| "–".into()),
+                    d.exercise_min
+                        .map(|m| format!("{m:.0} min"))
+                        .unwrap_or_else(|| "–".into()),
+                    d.total_kcal
+                        .map(|k| format!(" • Total {k:.0} kcal"))
+                        .unwrap_or_default(),
+                );
+                ui.add_space(6.0);
+                p.chart_readout_bar(ui, &Self::fmt_weekday_date(d.date), &steps_str, &details);
+            }
+        });
+
+        // Custom Wabi-Sabi Heart & Recovery Chart (21d)
+        let heart_slice: Vec<_> = days
+            .iter()
+            .filter(|d| {
+                if self.heart_show_hrv {
+                    d.hrv_rmssd.is_some()
+                } else {
+                    d.resting_hr.is_some()
+                }
+            })
+            .rev()
+            .take(21)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+
+        p.card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                p.eyebrow(ui, "HEART & RECOVERY • 21D");
+                if p.segmented_control(
+                    ui,
+                    &[(false, "Resting HR"), (true, "HRV")],
+                    &mut self.heart_show_hrv,
+                ) {
+                    self.selected_heart_idx = None;
+                    ui.ctx().request_repaint();
+                }
+            });
+
+            if heart_slice.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(if self.heart_show_hrv {
+                        "No HRV (RMSSD) records synced yet."
+                    } else {
+                        "No resting heart rate records synced yet."
+                    })
+                    .size(13.0)
+                    .color(p.muted),
+                );
+            } else {
+                ui.add_space(6.0);
+                let pts: Vec<(String, f64)> = heart_slice
+                    .iter()
+                    .filter_map(|d| {
+                        let v = if self.heart_show_hrv {
+                            d.hrv_rmssd?
+                        } else {
+                            d.resting_hr?
+                        };
+                        Some((d.date.format("%d/%m").to_string(), v))
+                    })
+                    .collect();
+
+                let active_idx =
+                    p.wabi_trend_line_chart(ui, &pts, 0, &mut self.selected_heart_idx);
+                if let Some(d) = heart_slice.get(active_idx) {
+                    let primary = if self.heart_show_hrv {
+                        d.hrv_rmssd
+                            .map(|v| format!("HRV {v:.0} ms"))
+                            .unwrap_or_else(|| "HRV –".into())
+                    } else {
+                        d.resting_hr
+                            .map(|v| format!("RHR {v:.0} bpm"))
+                            .unwrap_or_else(|| "RHR –".into())
+                    };
+                    let mut details = format!(
+                        "RHR {} • HRV {}",
+                        d.resting_hr
+                            .map(|v| format!("{v:.0} bpm"))
+                            .unwrap_or_else(|| "–".into()),
+                        d.hrv_rmssd
+                            .map(|v| format!("{v:.0} ms"))
+                            .unwrap_or_else(|| "–".into()),
+                    );
+                    if let (Some(min_h), Some(max_h)) = (d.min_hr, d.max_hr) {
+                        details.push_str(&format!(" • HR {min_h:.0}–{max_h:.0}"));
+                    }
+                    if let Some(spo2) = d.spo2_avg {
+                        details.push_str(&format!(" • SpO2 {spo2:.1}%"));
+                    }
+                    ui.add_space(6.0);
+                    p.chart_readout_bar(ui, &Self::fmt_weekday_date(d.date), &primary, &details);
+                }
+            }
+        });
+
+        p.section_header(ui, "Recent Days", Some("• Last 14 days"));
+        p.card(ui, |ui| {
+            let recent: Vec<_> = days.iter().rev().take(14).collect();
+            for (idx, d) in recent.iter().enumerate() {
+                if idx > 0 {
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                }
+                let steps_col = match d.steps {
+                    Some(s) if s >= 10_000 => p.red,
+                    Some(s) if s >= 7_500 => p.text,
+                    _ => p.muted,
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(Self::fmt_weekday_date(d.date))
+                            .size(14.5)
+                            .strong()
+                            .color(p.text),
+                    );
+                    p.hanko_badge(
+                        ui,
+                        &format!(
+                            "{} steps",
+                            d.steps
+                                .map(Self::fmt_thousands)
+                                .unwrap_or_else(|| "–".into())
+                        ),
+                        steps_col,
+                    );
+                });
+                let mut line1 = format!(
+                    "{} • Active {} • Ex {}",
+                    d.distance_m
+                        .map(|v| format!("{:.1} km", v / 1000.0))
+                        .unwrap_or_else(|| "–".into()),
+                    d.active_kcal
+                        .map(|v| format!("{v:.0} kcal"))
+                        .unwrap_or_else(|| "–".into()),
+                    d.exercise_min
+                        .map(|v| format!("{v:.0}m"))
+                        .unwrap_or_else(|| "–".into()),
+                );
+                if let Some(tot) = d.total_kcal {
+                    line1.push_str(&format!(" (Total {tot:.0})"));
+                }
+                ui.label(RichText::new(line1).size(12.0).color(p.muted));
+
+                let mut line2 = format!(
+                    "RHR {} • HRV {}",
+                    d.resting_hr
+                        .map(|v| format!("{v:.0} bpm"))
+                        .unwrap_or_else(|| "–".into()),
+                    d.hrv_rmssd
+                        .map(|v| format!("{v:.0} ms"))
+                        .unwrap_or_else(|| "–".into()),
+                );
+                if let Some(spo2) = d.spo2_avg {
+                    line2.push_str(&format!(" • SpO2 {spo2:.1}%"));
+                }
+                if let Some(rr) = d.resp_rate {
+                    line2.push_str(&format!(" • Resp {rr:.1}/m"));
+                }
+                ui.label(RichText::new(line2).size(12.0).color(p.ink_mid));
+            }
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Sleep Tab (Bespoke Stacked Architecture Chart + Summary)
+    // -----------------------------------------------------------------------
+
+    fn ui_sleep(&mut self, ui: &mut Ui) {
+        let p = self.pal();
+        p.section_header(ui, "Sleep & Recovery", Some("• Google Fitbit Air"));
+
+        if self.store.sleep.is_empty() {
+            p.card(ui, |ui| {
+                ui.label(RichText::new("No sleep sessions synced yet.").color(p.muted));
+            });
+            return;
+        }
+
+        let window = self.sleep_days_window;
+        let chart_nights: Vec<_> = self
+            .store
+            .sleep
+            .iter()
+            .rev()
+            .take(window)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+
+        // Bespoke Stacked Architecture Card
+        p.card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                p.eyebrow(ui, "SLEEP ARCHITECTURE");
+                if p.segmented_control(
+                    ui,
+                    &[(7usize, "7 nights"), (14usize, "14 nights")],
+                    &mut self.sleep_days_window,
+                ) {
+                    self.selected_sleep_idx = None;
+                    ui.ctx().request_repaint();
+                }
+            });
+            ui.add_space(4.0);
+            p.legend_dots(
+                ui,
+                &[
+                    ("Deep", p.sleep_deep),
+                    ("REM", p.sleep_rem),
+                    ("Light", p.sleep_light),
+                ],
+            );
+            ui.add_space(4.0);
+
+            let active_idx = p.wabi_sleep_stacked_chart(
+                ui,
+                &chart_nights,
+                &mut self.selected_sleep_idx,
+            );
+            if let Some(s) = chart_nights.get(active_idx) {
+                let b = s.breakdown();
+                let eff = if b.in_bed_min > 1.0 {
+                    (b.asleep_min / b.in_bed_min * 100.0).min(100.0)
+                } else {
+                    100.0
+                };
+                let primary = format!("{} asleep", reports::fmt_hours(b.asleep_min));
+                let details = format!(
+                    "Bed {} • Eff {:.0}% • Deep {:.0}m • REM {:.0}m • Light {:.0}m • Awake {:.0}m",
+                    reports::fmt_clock(s.bedtime_min as f64),
+                    eff,
+                    b.deep_min,
+                    b.rem_min,
+                    b.light_min,
+                    b.awake_min,
+                );
+                ui.add_space(6.0);
+                p.chart_readout_bar(ui, &Self::fmt_weekday_date(s.date), &primary, &details);
+            }
+        });
+
+        // 14-night hairline summary card
+        let recent14: Vec<_> = self
+            .store
+            .sleep
+            .iter()
+            .rev()
+            .take(14)
+            .cloned()
+            .collect();
+        let asleep_mins: Vec<f64> = recent14.iter().map(|s| s.breakdown().asleep_min).collect();
+        let avg_asleep = (!asleep_mins.is_empty())
+            .then(|| asleep_mins.iter().sum::<f64>() / asleep_mins.len() as f64);
+        let target_nights = asleep_mins
+            .iter()
+            .filter(|&&m| (420.0..=540.0).contains(&m))
+            .count();
+        let effs: Vec<f64> = recent14
+            .iter()
+            .filter_map(|s| {
+                let b = s.breakdown();
+                (b.in_bed_min > 1.0).then_some((b.asleep_min / b.in_bed_min * 100.0).min(100.0))
+            })
+            .collect();
+        let avg_eff = (!effs.is_empty()).then(|| effs.iter().sum::<f64>() / effs.len() as f64);
+        let bed_mins: Vec<f64> = recent14
+            .iter()
+            .map(|s| {
+                let mut m = s.bedtime_min.rem_euclid(1440) as f64;
+                if m < 720.0 {
+                    m += 1440.0;
+                }
+                m
+            })
+            .collect();
+        let avg_bed =
+            (!bed_mins.is_empty()).then(|| bed_mins.iter().sum::<f64>() / bed_mins.len() as f64);
+
+        p.card(ui, |ui| {
+            p.eyebrow(ui, "LAST 14 NIGHTS SUMMARY");
+            ui.add_space(8.0);
+            let a_val = avg_asleep
+                .map(reports::fmt_hours)
+                .unwrap_or_else(|| "–".into());
+            let t_val = format!("{target_nights} / {}", recent14.len());
+            let b_val = avg_bed
+                .map(reports::fmt_clock)
+                .unwrap_or_else(|| "–".into());
+            let e_val = avg_eff
+                .map(|v| format!("{v:.0}%"))
+                .unwrap_or_else(|| "–".into());
+
+            p.hairline_v_split(
+                ui,
+                |ui| p.inline_stat(ui, "Avg Asleep", &a_val, None),
+                |ui| p.inline_stat(ui, "7–9h Target Nights", &t_val, None),
+            );
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            p.hairline_v_split(
+                ui,
+                |ui| p.inline_stat(ui, "Avg Bedtime", &b_val, None),
+                |ui| p.inline_stat(ui, "Avg Efficiency", &e_val, None),
+            );
+        });
+
+        p.section_header(ui, "Recent Nights", Some("• Last 14 nights"));
+        for s in self.store.sleep.iter().rev().take(14) {
+            let b = s.breakdown();
+            let eff = if b.in_bed_min > 1.0 {
+                (b.asleep_min / b.in_bed_min * 100.0).min(100.0)
+            } else {
+                100.0
+            };
+            let hrs = b.asleep_min / 60.0;
+            let dur_col = if (7.0..=9.0).contains(&hrs) {
+                p.text
+            } else if hrs >= 6.0 {
+                p.warn
+            } else {
+                p.red
+            };
+
+            p.card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(Self::fmt_weekday_date(s.date))
+                            .size(14.5)
+                            .strong(),
+                    );
+                    p.hanko_badge(ui, &reports::fmt_hours(b.asleep_min), dur_col);
+                    p.hanko_badge(ui, &format!("{eff:.0}% eff."), p.muted);
+                });
+                ui.label(
+                    RichText::new(format!(
+                        "Bedtime {} • Total in bed {}",
+                        reports::fmt_clock(s.bedtime_min as f64),
+                        reports::fmt_hours(b.in_bed_min)
+                    ))
+                    .size(12.0)
+                    .color(p.muted),
+                );
+                ui.add_space(6.0);
+                p.sleep_stage_bar(ui, &b);
+            });
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -4003,7 +3716,7 @@ impl HealthHubApp {
                     ],
                     &mut self.report_period,
                 );
-                if p.icon_button(ui, Icon::Clipboard, "Copy", None).clicked() {
+                if p.wabi_button(ui, "Copy", BtnStyle::Subtle).clicked() {
                     let txt = report.to_text();
                     ui.output_mut(|o| o.copied_text = txt.clone());
                     self.bridge.copy_to_system(txt);
@@ -4015,15 +3728,15 @@ impl HealthHubApp {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
                 ui.label(
                     RichText::new(format!("Period: {}", report.start))
-                        .size(12.5)
+                        .size(12.0)
                         .color(p.muted),
                 );
                 let (arrow_rect, _) =
                     ui.allocate_exact_size(Vec2::new(14.0, 14.0), Sense::hover());
-                Palette::paint_arrow_right(ui.painter(), arrow_rect.center(), p.primary);
+                Palette::paint_arrow_right(ui.painter(), arrow_rect.center(), p.red);
                 ui.label(
                     RichText::new(report.end.to_string())
-                        .size(12.5)
+                        .size(12.0)
                         .color(p.muted),
                 );
             });
@@ -4032,7 +3745,7 @@ impl HealthHubApp {
         let report = self.get_report(self.report_period);
         for n in &report.notes {
             p.accent_card(ui, p.warn, |ui| {
-                ui.add(egui::Label::new(RichText::new(n).size(12.5).color(p.warn)).wrap());
+                ui.add(egui::Label::new(RichText::new(n).size(12.0).color(p.warn)).wrap());
             });
         }
 
@@ -4066,7 +3779,7 @@ impl HealthHubApp {
                                 ui.set_max_width(left_w);
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(&st.label).size(13.0).color(p.muted),
+                                        RichText::new(&st.label).size(12.5).color(p.muted),
                                     )
                                     .wrap(),
                                 );
@@ -4081,7 +3794,7 @@ impl HealthHubApp {
                                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
                                     ui.label(
                                         RichText::new(&st.value)
-                                            .size(14.0)
+                                            .size(13.5)
                                             .strong()
                                             .color(p.text),
                                     );
@@ -4093,7 +3806,7 @@ impl HealthHubApp {
                                         } else {
                                             p.muted
                                         };
-                                        p.pill_badge(ui, chg, chg_col);
+                                        p.hanko_badge(ui, chg, chg_col);
                                     }
                                 });
                             },
@@ -4105,7 +3818,7 @@ impl HealthHubApp {
 
         ui.add_space(4.0);
         ui.add(
-            egui::Label::new(RichText::new(reports::DISCLAIMER).size(12.0).color(p.muted)).wrap(),
+            egui::Label::new(RichText::new(reports::DISCLAIMER).size(11.5).color(p.muted)).wrap(),
         );
     }
 
@@ -4124,38 +3837,38 @@ impl HealthHubApp {
 
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
-                ui.label(RichText::new("Health Connect (Fitbit Air)").size(13.5));
-                let (icon, lbl, col) = if !self.hc_available {
-                    (None, "Unavailable", p.alert)
+                ui.label(RichText::new("Health Connect (Fitbit Air)").size(13.0));
+                let (lbl, col) = if !self.hc_available {
+                    ("Unavailable", p.red)
                 } else if self.health_granted {
-                    (Some(Icon::Check), "Granted", p.good)
+                    ("Granted", p.text)
                 } else {
-                    (None, "Not Granted", p.warn)
+                    ("Not Granted", p.warn)
                 };
-                p.pill_badge_icon(ui, icon, lbl, col);
+                p.hanko_badge(ui, lbl, col);
             });
 
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
-                ui.label(RichText::new("Bluetooth LE (Xiaomi S400)").size(13.5));
-                let (icon, lbl, col) = if self.ble_granted {
-                    (Some(Icon::Check), "Granted", p.good)
+                ui.label(RichText::new("Bluetooth LE (Xiaomi S400)").size(13.0));
+                let (lbl, col) = if self.ble_granted {
+                    ("Granted", p.text)
                 } else {
-                    (None, "Not Granted", p.warn)
+                    ("Not Granted", p.warn)
                 };
-                p.pill_badge_icon(ui, icon, lbl, col);
+                p.hanko_badge(ui, lbl, col);
             });
 
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                if p.icon_button(ui, Icon::Key, "Manage Permissions", Some(p.primary))
+                if p.wabi_button(ui, "Manage Permissions", BtnStyle::PrimaryRed)
                     .clicked()
                 {
                     self.bridge.request_permissions();
                     self.bridge.check_permissions();
                 }
-                if p.icon_button(ui, Icon::Sync, "Refresh", None).clicked() {
+                if p.wabi_button(ui, "Refresh", BtnStyle::Subtle).clicked() {
                     self.bridge.check_permissions();
                 }
             });
@@ -4163,7 +3876,7 @@ impl HealthHubApp {
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
-                ui.label(RichText::new("Sync window:").size(13.5).color(p.muted));
+                ui.label(RichText::new("Sync window:").size(13.0).color(p.muted));
                 if p.segmented_control(
                     ui,
                     &[(30, "30d"), (90, "90d"), (365, "365d")],
@@ -4242,19 +3955,19 @@ impl HealthHubApp {
                 let trimmed = self.form_bindkey.trim();
                 let len = trimmed.len();
                 let valid_hex = len == 32 && trimmed.chars().all(|c| c.is_ascii_hexdigit());
-                let (icon, lbl, col) = if valid_hex {
-                    (Some(Icon::Check), "32/32 valid".to_string(), p.good)
+                let (lbl, col) = if valid_hex {
+                    ("32/32 valid".to_string(), p.text)
                 } else {
-                    (None, format!("{len}/32 hex"), p.warn)
+                    (format!("{len}/32 hex"), p.warn)
                 };
-                p.pill_badge_icon(ui, icon, &lbl, col);
+                p.hanko_badge(ui, &lbl, col);
             });
             ui.add(
                 egui::Label::new(
                     RichText::new(
                         "Copy your 32-character S400 BLE bindkey onto your clipboard, then tap 'Paste Key':",
                     )
-                    .size(12.5)
+                    .size(12.0)
                     .color(p.muted),
                 )
                 .wrap(),
@@ -4262,12 +3975,12 @@ impl HealthHubApp {
             ui.add_space(4.0);
 
             ui.horizontal_wrapped(|ui| {
-                if p.icon_button(ui, Icon::Clipboard, "Paste Key", Some(p.primary))
+                if p.wabi_button(ui, "Paste Key", BtnStyle::PrimaryRed)
                     .clicked()
                 {
                     self.bridge.paste_from_system(ClipboardTarget::Bindkey);
                 }
-                if p.clear_button(ui, "Clear").clicked() {
+                if p.wabi_button(ui, "Clear", BtnStyle::Subtle).clicked() {
                     self.form_bindkey.clear();
                 }
             });
@@ -4284,18 +3997,16 @@ impl HealthHubApp {
                     RichText::new(
                         "Scale MAC Address (optional — auto-detected on first weigh-in):",
                     )
-                    .size(12.5)
+                    .size(12.0)
                     .color(p.muted),
                 )
                 .wrap(),
             );
             ui.horizontal_wrapped(|ui| {
-                if p.icon_button(ui, Icon::Clipboard, "Paste MAC", None)
-                    .clicked()
-                {
+                if p.wabi_button(ui, "Paste MAC", BtnStyle::Subtle).clicked() {
                     self.bridge.paste_from_system(ClipboardTarget::ScaleMac);
                 }
-                if p.clear_button(ui, "Clear").clicked() {
+                if p.wabi_button(ui, "Clear", BtnStyle::Subtle).clicked() {
                     self.form_scale_mac.clear();
                 }
             });
@@ -4307,13 +4018,8 @@ impl HealthHubApp {
             );
 
             ui.add_space(10.0);
-            if p.icon_button(
-                ui,
-                Icon::Check,
-                "Save Profile & Scale Settings",
-                Some(p.primary),
-            )
-            .clicked()
+            if p.wabi_button(ui, "Save Profile & Scale Settings", BtnStyle::InkSolid)
+                .clicked()
             {
                 let height = self
                     .form_height_cm
@@ -4351,7 +4057,7 @@ impl HealthHubApp {
             ui.add_space(6.0);
 
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Theme:").size(13.5).color(p.muted));
+                ui.label(RichText::new("Theme:").size(13.0).color(p.muted));
                 if p.segmented_control(
                     ui,
                     &[(true, "Sumi (Dark)"), (false, "Washi (Light)")],
@@ -4365,7 +4071,7 @@ impl HealthHubApp {
 
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                if p.icon_button(ui, Icon::Sparkle, "Load Demo Data", None)
+                if p.wabi_button(ui, "Load Demo Data", BtnStyle::Subtle)
                     .clicked()
                 {
                     platform::populate_demo_data(&mut self.store);
@@ -4374,7 +4080,9 @@ impl HealthHubApp {
                 }
 
                 if self.confirm_clear_data {
-                    if p.trash_button(ui, "Confirm Clear All").clicked() {
+                    if p.wabi_button(ui, "Confirm Clear All", BtnStyle::Danger)
+                        .clicked()
+                    {
                         self.store.days.clear();
                         self.store.sleep.clear();
                         self.store.scale.clear();
@@ -4383,10 +4091,12 @@ impl HealthHubApp {
                         self.save_store();
                         self.set_status(StatusLevel::Warn, "Cleared all stored health data.");
                     }
-                    if ui.button(RichText::new("Cancel").size(13.0)).clicked() {
+                    if p.wabi_button(ui, "Cancel", BtnStyle::Subtle).clicked() {
                         self.confirm_clear_data = false;
                     }
-                } else if p.trash_button(ui, "Clear All Data").clicked() {
+                } else if p.wabi_button(ui, "Clear All Data", BtnStyle::Danger)
+                    .clicked()
+                {
                     self.confirm_clear_data = true;
                 }
             });
@@ -4397,7 +4107,7 @@ impl HealthHubApp {
                     RichText::new(
                         "100% local health storage (health_hub_store.json) • Network access occurs only when you manually tap Check for Updates.",
                     )
-                    .size(12.0)
+                    .size(11.5)
                     .color(p.muted),
                 )
                 .wrap(),
@@ -4426,7 +4136,7 @@ impl HealthHubApp {
                         None => ("GitHub Releases".to_string(), p.muted),
                     }
                 };
-                p.pill_badge(ui, &badge_txt, badge_col);
+                p.hanko_badge(ui, &badge_txt, badge_col);
             });
 
             ui.add_space(4.0);
@@ -4439,7 +4149,7 @@ impl HealthHubApp {
             ui.add(
                 egui::Label::new(
                     RichText::new("Checks GitHub Releases (carlesaguilarr/Health-hub) on demand.")
-                        .size(12.0)
+                        .size(11.5)
                         .color(p.muted),
                 )
                 .wrap(),
@@ -4452,7 +4162,7 @@ impl HealthHubApp {
                 } else {
                     "Check for Updates"
                 };
-                if p.icon_button(ui, Icon::Sync, check_lbl, None).clicked()
+                if p.wabi_button(ui, check_lbl, BtnStyle::Subtle).clicked()
                     && !self.update_checking
                 {
                     self.update_checking = true;
@@ -4460,9 +4170,7 @@ impl HealthHubApp {
                     self.bridge.check_for_updates();
                 }
 
-                if p.icon_button(ui, Icon::ExternalLink, "Releases", None)
-                    .clicked()
-                {
+                if p.wabi_button(ui, "Releases", BtnStyle::Subtle).clicked() {
                     self.bridge
                         .open_url(platform::GITHUB_RELEASES_URL.to_string());
                 }
@@ -4479,10 +4187,8 @@ impl HealthHubApp {
                         release.name.clone()
                     };
                     ui.add(
-                        egui::Label::new(
-                            RichText::new(title).size(13.5).strong().color(p.text),
-                        )
-                        .wrap(),
+                        egui::Label::new(RichText::new(title).size(13.5).strong().color(p.text))
+                            .wrap(),
                     );
                     if !release.body.trim().is_empty() {
                         let preview: String = release
@@ -4502,13 +4208,13 @@ impl HealthHubApp {
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         if let Some(apk_url) = &release.apk_download_url {
-                            if p.icon_button(ui, Icon::Download, "Download APK", Some(p.red))
+                            if p.wabi_button(ui, "Download APK", BtnStyle::PrimaryRed)
                                 .clicked()
                             {
                                 self.bridge.open_url(apk_url.clone());
                             }
                         }
-                        if p.icon_button(ui, Icon::ExternalLink, "View Release", None)
+                        if p.wabi_button(ui, "View Release", BtnStyle::Subtle)
                             .clicked()
                         {
                             self.bridge.open_url(release.html_url.clone());
@@ -4592,6 +4298,12 @@ impl HealthHubApp {
         format!("{wd}, {date}")
     }
 
+    fn fmt_compact_date(time_ms: i64) -> String {
+        DateTime::from_timestamp_millis(time_ms)
+            .map(|d| d.with_timezone(&Local).format("%d/%m").to_string())
+            .unwrap_or_else(|| "–".into())
+    }
+
     fn fmt_short_time(time_ms: i64) -> String {
         let today = Local::now().date_naive();
         DateTime::from_timestamp_millis(time_ms)
@@ -4619,6 +4331,7 @@ impl HealthHubApp {
                 .any(|e| matches!(e, egui::Event::WindowFocused(true)))
         }) {
             self.bridge.check_permissions();
+            self.reload_store_if_externally_updated();
         }
         self.process_events();
         if self.bridge.scanning || self.update_checking {
@@ -4651,7 +4364,7 @@ impl HealthHubApp {
                     .inner_margin(Margin {
                         left: 8.0,
                         right: 8.0,
-                        top: 6.0,
+                        top: 4.0,
                         bottom: self.safe_bottom,
                     }),
             )
@@ -4679,9 +4392,8 @@ impl HealthHubApp {
                                 self.ui_status_banner(ui);
                                 match self.tab {
                                     Tab::Today => self.ui_today(ui),
-                                    Tab::Activity => self.ui_activity(ui),
-                                    Tab::Sleep => self.ui_sleep(ui),
                                     Tab::Body => self.ui_body(ui),
+                                    Tab::Sleep => self.ui_sleep(ui),
                                     Tab::Reports => self.ui_reports(ui),
                                     Tab::Settings => self.ui_settings(ctx, ui),
                                 }
@@ -4703,18 +4415,24 @@ impl eframe::App for HealthHubApp {
 mod tests {
     use super::*;
 
-    fn assert_tabs_fit_s25_ultra(ctx: &egui::Context, raw: &egui::RawInput, app: &mut HealthHubApp, label: &str) {
-        let mut failed_tabs = Vec::new();
-        for tab in [
-            Tab::Today,
-            Tab::Activity,
-            Tab::Sleep,
-            Tab::Body,
-            Tab::Reports,
-            Tab::Settings,
-        ] {
+    fn assert_views_fit_s25_ultra(
+        ctx: &egui::Context,
+        raw: &egui::RawInput,
+        app: &mut HealthHubApp,
+        label: &str,
+    ) {
+        let views = [
+            (Tab::Today, BodySubTab::Scale, "Today"),
+            (Tab::Body, BodySubTab::Scale, "BodyScale"),
+            (Tab::Body, BodySubTab::Activity, "BodyActivity"),
+            (Tab::Sleep, BodySubTab::Scale, "Sleep"),
+            (Tab::Reports, BodySubTab::Scale, "Reports"),
+            (Tab::Settings, BodySubTab::Scale, "Settings"),
+        ];
+        let mut failed_views = Vec::new();
+        for (tab, sub, name) in views {
             app.tab = tab;
-            // Run 2 passes for layout stabilization
+            app.body_sub_tab = sub;
             let _ = ctx.run(raw.clone(), |c| app.render_frame(c));
             let out = ctx.run(raw.clone(), |c| app.render_frame(c));
             let mut max_content_x = 0.0_f32;
@@ -4722,7 +4440,6 @@ mod tests {
             let mut overflows = 0usize;
             for cs in &out.shapes {
                 let bb = cs.shape.visual_bounding_rect();
-                // TopBottomPanel's 1dp horizontal seam hairline spans 0..411.4 with +/-0.5 stroke expansion
                 let is_panel_seam =
                     bb.height() <= 1.2 && bb.min.x >= -0.6 && bb.max.x <= 412.0;
                 if is_panel_seam {
@@ -4738,24 +4455,24 @@ mod tests {
                     overflows += 1;
                     if overflows <= 10 {
                         println!(
-                            "  [{label} {tab:?}] OVERFLOW bb=({:.1}..{:.1}, {:.1}..{:.1}) clip=({:.1}..{:.1})",
+                            "  [{label} {name}] OVERFLOW bb=({:.1}..{:.1}, {:.1}..{:.1}) clip=({:.1}..{:.1})",
                             bb.min.x, bb.max.x, bb.min.y, bb.max.y, cs.clip_rect.min.x, cs.clip_rect.max.x
                         );
                     }
                 }
             }
             println!(
-                "[{label}] TAB {tab:?}: shapes={}, min_x={min_content_x:.1}, max_x={max_content_x:.1}, overflows={overflows}",
+                "[{label}] VIEW {name}: shapes={}, min_x={min_content_x:.1}, max_x={max_content_x:.1}, overflows={overflows}",
                 out.shapes.len()
             );
             if overflows > 0 || max_content_x > 411.4 {
-                failed_tabs.push(format!("{tab:?}(max_x={max_content_x:.1}, overflows={overflows})"));
+                failed_views.push(format!("{name}(max_x={max_content_x:.1}, overflows={overflows})"));
             }
         }
         assert!(
-            failed_tabs.is_empty(),
+            failed_views.is_empty(),
             "[{label}] Overflowed S25 Ultra screen (411.4dp): {}",
-            failed_tabs.join(", ")
+            failed_views.join(", ")
         );
     }
 
@@ -4777,7 +4494,6 @@ mod tests {
             .or_default()
             .native_pixels_per_point = Some(3.5);
 
-        // Prime fonts
         let _ = ctx.run(raw.clone(), |_| {});
 
         for c in ['≥', '•', '–', '—', '…', 'Ω', '±', '°'] {
@@ -4801,6 +4517,7 @@ mod tests {
             bridge,
             assembler: S400Assembler::default(),
             tab: Tab::Today,
+            body_sub_tab: BodySubTab::Scale,
             dark_mode: true,
             status_msg: "Synced 30 days, 29 sleep sessions".into(),
             status_level: StatusLevel::Success,
@@ -4810,6 +4527,7 @@ mod tests {
             sync_days_back: 30,
             last_ble_poll: Instant::now(),
             last_seen_mac: Some(("8C:D0:B2:F6:BE:EF".into(), -58)),
+            last_store_mtime: None,
             safe_top: 42.0,
             safe_bottom: 18.0,
             manual_weight: "75.0".into(),
@@ -4821,6 +4539,7 @@ mod tests {
             selected_heart_idx: None,
             selected_sleep_idx: None,
             selected_body_idx: None,
+            sleep_days_window: 7,
             heart_show_hrv: false,
             body_show_bf: false,
             confirm_delete_scale_ts: latest_scale_ts,
@@ -4828,15 +4547,15 @@ mod tests {
             did_initial_sync: false,
             update_checking: false,
             update_result: Some(Ok(UpdateCheckOutcome::UpdateAvailable {
-                current: "0.3.0".into(),
+                current: "0.4.0".into(),
                 release: platform::ReleaseInfo {
-                    tag_name: "v0.3.1".into(),
-                    version: "0.3.1".into(),
-                    name: "Health Hub v0.3.1".into(),
+                    tag_name: "v0.4.1".into(),
+                    version: "0.4.1".into(),
+                    name: "Health Hub v0.4.1".into(),
                     body: "Improved Wabi-Sabi graphics and BLE reliability.".into(),
                     html_url: platform::GITHUB_RELEASES_URL.into(),
                     apk_download_url: Some(
-                        "https://github.com/carlesaguilarr/Health-hub/releases/download/v0.3.1/HealthHub.apk"
+                        "https://github.com/carlesaguilarr/Health-hub/releases/download/v0.4.1/HealthHub.apk"
                             .into(),
                     ),
                     published_at: "2026-12-15T18:00:00Z".into(),
@@ -4844,12 +4563,12 @@ mod tests {
             })),
         };
         app.apply_theme(&ctx);
-        assert_tabs_fit_s25_ultra(&ctx, &raw, &mut app, "demo_dark");
+        assert_views_fit_s25_ultra(&ctx, &raw, &mut app, "demo_dark");
 
         // 2. Populated store in light mode
         app.dark_mode = false;
         app.apply_theme(&ctx);
-        assert_tabs_fit_s25_ultra(&ctx, &raw, &mut app, "demo_light");
+        assert_views_fit_s25_ultra(&ctx, &raw, &mut app, "demo_light");
 
         // 3. Empty store + ungranted permissions + missing bindkey
         app.dark_mode = true;
@@ -4861,6 +4580,6 @@ mod tests {
         app.form_bindkey.clear();
         app.last_seen_mac = None;
         app.confirm_clear_data = true;
-        assert_tabs_fit_s25_ultra(&ctx, &raw, &mut app, "empty");
+        assert_views_fit_s25_ultra(&ctx, &raw, &mut app, "empty");
     }
 }

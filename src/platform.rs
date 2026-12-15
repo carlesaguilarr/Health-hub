@@ -577,6 +577,135 @@ fn desktop_fetch_latest_release() -> Result<UpdateCheckOutcome, String> {
     parse_github_release_json(body, APP_VERSION)
 }
 
+/// Commit a finished `S400Measurement` into `store_path` and return a JSON status payload
+/// consumed by Android's `ScaleScanService` widget controller.
+fn commit_widget_measurement(
+    store_path: &std::path::Path,
+    mac: Option<&str>,
+    m: crate::mibeacon::S400Measurement,
+) -> String {
+    let mut store = Store::load(store_path);
+    if let Some(slot) = store.settings.scale_profile_id {
+        if slot != 0 && m.profile_id != slot {
+            return serde_json::json!({
+                "state": "ignored",
+                "reason": format!("profile #{} filtered to #{slot}", m.profile_id),
+            })
+            .to_string();
+        }
+    }
+    if store.settings.scale_mac.is_none() {
+        if let Some(mac_str) = mac.filter(|s| !s.trim().is_empty()) {
+            store.settings.scale_mac = Some(mac_str.to_string());
+        }
+    }
+
+    let meas = ScaleMeasurement {
+        time_ms: m.time_ms,
+        weight_kg: m.weight_kg,
+        impedance_low: m.impedance_low,
+        impedance_high: m.impedance_high,
+        heart_rate: m.heart_rate,
+        profile_id: Some(m.profile_id),
+        reported_body_fat: None,
+        source: MeasurementSource::ScaleBle,
+    };
+    let profile = store.profile();
+    let age = profile.age_on(Local::now().date_naive());
+    let comp = crate::bodycomp::compute(&meas, &profile, age);
+    store.add_measurement(meas);
+    if let Err(e) = store.save() {
+        return serde_json::json!({
+            "state": "error",
+            "message": format!("Save failed: {e}"),
+        })
+        .to_string();
+    }
+
+    serde_json::json!({
+        "state": "saved",
+        "weight_kg": m.weight_kg,
+        "body_fat_pct": comp.body_fat_pct,
+        "muscle_mass_kg": comp.muscle_mass_kg,
+        "visceral_fat": comp.visceral_fat,
+        "bmi": comp.bmi,
+        "heart_rate": m.heart_rate,
+    })
+    .to_string()
+}
+
+/// Process a single raw `0xFE95` BLE advertisement for the Home Screen Scale Widget.
+pub fn process_widget_packet_with_assembler(
+    asm: &mut crate::mibeacon::S400Assembler,
+    store_path: &std::path::Path,
+    mac: &str,
+    data_hex: &str,
+    now_ms: i64,
+) -> String {
+    let store = Store::load(store_path);
+    if let Some(filter_mac) = &store.settings.scale_mac {
+        if !filter_mac.trim().is_empty() && !filter_mac.eq_ignore_ascii_case(mac) {
+            return r#"{"state":"ignored"}"#.to_string();
+        }
+    }
+
+    let Some(mac_bytes) = crate::mibeacon::parse_mac(mac) else {
+        return r#"{"state":"ignored"}"#.to_string();
+    };
+    let Some(raw_bytes) = crate::mibeacon::parse_hex(data_hex) else {
+        return r#"{"state":"ignored"}"#.to_string();
+    };
+    let has_mac_filter = store
+        .settings
+        .scale_mac
+        .as_ref()
+        .is_some_and(|s| !s.trim().is_empty());
+    if !has_mac_filter && !crate::mibeacon::is_s400_frame(&raw_bytes) {
+        return r#"{"state":"ignored"}"#.to_string();
+    }
+
+    let key = crate::mibeacon::parse_bindkey(&store.settings.bindkey);
+    if key.is_none() {
+        return serde_json::json!({
+            "state": "error",
+            "message": "Set 32-char bindkey in Settings",
+        })
+        .to_string();
+    }
+
+    if let Some(m) = asm.feed(mac_bytes, &raw_bytes, key.as_ref(), now_ms) {
+        commit_widget_measurement(store_path, Some(mac), m)
+    } else if let Some(w) = asm.pending_weight() {
+        serde_json::json!({
+            "state": "pending",
+            "weight_kg": w,
+            "mac": mac,
+        })
+        .to_string()
+    } else if asm.decrypt_failures > 0 {
+        serde_json::json!({
+            "state": "error",
+            "message": "Decrypt failed — check bindkey",
+        })
+        .to_string()
+    } else {
+        r#"{"state":"ignored"}"#.to_string()
+    }
+}
+
+/// Flush any stale pending measurement (e.g. socks-only weigh-in) from the widget scanner.
+pub fn flush_widget_stale_with_assembler(
+    asm: &mut crate::mibeacon::S400Assembler,
+    store_path: &std::path::Path,
+    now_ms: i64,
+) -> String {
+    if let Some(m) = asm.flush_if_stale(now_ms) {
+        commit_widget_measurement(store_path, None, m)
+    } else {
+        r#"{"state":"idle"}"#.to_string()
+    }
+}
+
 /// Populate realistic 35-day Fitbit Air + Xiaomi S400 data so the user can immediately
 /// explore all charts, metrics, and rule-based recommendations.
 pub fn populate_demo_data(store: &mut Store) {
@@ -863,6 +992,94 @@ pub mod android_impl {
             })
             .collect())
     }
+
+    static WIDGET_ASSEMBLER: OnceLock<std::sync::Mutex<crate::mibeacon::S400Assembler>> =
+        OnceLock::new();
+
+    fn widget_assembler() -> &'static std::sync::Mutex<crate::mibeacon::S400Assembler> {
+        WIDGET_ASSEMBLER.get_or_init(|| {
+            std::sync::Mutex::new(crate::mibeacon::S400Assembler::default())
+        })
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_example_androidapp_ScaleScanService_nativeResetWidgetAssembler<
+        'local,
+    >(
+        _env: jni::JNIEnv<'local>,
+        _obj: JObject<'local>,
+    ) {
+        let mut guard = widget_assembler()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = crate::mibeacon::S400Assembler::default();
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_example_androidapp_ScaleScanService_nativeProcessWidgetBlePacket<
+        'local,
+    >(
+        mut env: jni::JNIEnv<'local>,
+        _obj: JObject<'local>,
+        files_dir: JString<'local>,
+        mac: JString<'local>,
+        data_hex: JString<'local>,
+        time_ms: jni::sys::jlong,
+    ) -> jni::sys::jstring {
+        let out = (|| -> Result<String, String> {
+            let dir: String = env.get_string(&files_dir).map_err(|e| e.to_string())?.into();
+            let mac_str: String = env.get_string(&mac).map_err(|e| e.to_string())?.into();
+            let hex_str: String = env.get_string(&data_hex).map_err(|e| e.to_string())?.into();
+            let store_path = PathBuf::from(dir).join("health_hub_store.json");
+            let mut guard = widget_assembler()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            Ok(super::process_widget_packet_with_assembler(
+                &mut guard,
+                &store_path,
+                &mac_str,
+                &hex_str,
+                time_ms,
+            ))
+        })()
+        .unwrap_or_else(|e| {
+            serde_json::json!({ "state": "error", "message": e }).to_string()
+        });
+
+        env.new_string(out)
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_example_androidapp_ScaleScanService_nativeFlushWidgetAssembler<
+        'local,
+    >(
+        mut env: jni::JNIEnv<'local>,
+        _obj: JObject<'local>,
+        files_dir: JString<'local>,
+        now_ms: jni::sys::jlong,
+    ) -> jni::sys::jstring {
+        let out = (|| -> Result<String, String> {
+            let dir: String = env.get_string(&files_dir).map_err(|e| e.to_string())?.into();
+            let store_path = PathBuf::from(dir).join("health_hub_store.json");
+            let mut guard = widget_assembler()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            Ok(super::flush_widget_stale_with_assembler(
+                &mut guard,
+                &store_path,
+                now_ms,
+            ))
+        })()
+        .unwrap_or_else(|e| {
+            serde_json::json!({ "state": "error", "message": e }).to_string()
+        });
+
+        env.new_string(out)
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }
 }
 
 #[cfg(test)]
@@ -936,5 +1153,60 @@ mod tests {
         );
 
         assert!(parse_github_release_json("{not json", "0.3.0").is_err());
+    }
+
+    #[test]
+    fn widget_ble_pipeline_assembles_and_saves() {
+        let dir = std::env::temp_dir().join(format!("hh_widget_ble_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store_path = dir.join("health_hub_store.json");
+
+        // 1. Missing bindkey returns explicit error state on S400 frame
+        let mut asm = crate::mibeacon::S400Assembler::default();
+        let err_res = process_widget_packet_with_assembler(
+            &mut asm,
+            &store_path,
+            "8C:D0:B2:F6:BE:EF",
+            "4859d53b0abc078ff2348c844138e930220000009e538599",
+            1_700_000_000_000,
+        );
+        let v_err: serde_json::Value = serde_json::from_str(&err_res).unwrap();
+        assert_eq!(v_err["state"], "error");
+
+        // 2. Configure bindkey, feed packet 1 (pending weight) then packet 2 (saved)
+        let mut st = Store::load(&store_path);
+        st.settings.bindkey = "0728974d657a4b60964c1b1677f35f7c".to_string();
+        st.save().unwrap();
+
+        let res1 = process_widget_packet_with_assembler(
+            &mut asm,
+            &store_path,
+            "8C:D0:B2:F6:BE:EF",
+            "4859d53b0abc078ff2348c844138e930220000009e538599",
+            1_700_000_000_000,
+        );
+        let v1: serde_json::Value = serde_json::from_str(&res1).unwrap();
+        assert_eq!(v1["state"], "pending");
+        assert!((v1["weight_kg"].as_f64().unwrap() - 69.9).abs() < 0.1);
+
+        let res2 = process_widget_packet_with_assembler(
+            &mut asm,
+            &store_path,
+            "8C:D0:B2:F6:BE:EF",
+            "4859d53b0bd6ef0b25db72785e7e2f46d6000000d8642df6",
+            1_700_000_000_500,
+        );
+        let v2: serde_json::Value = serde_json::from_str(&res2).unwrap();
+        assert_eq!(v2["state"], "saved");
+        assert!((v2["weight_kg"].as_f64().unwrap() - 69.9).abs() < 0.1);
+        assert!(v2["body_fat_pct"].as_f64().is_some());
+
+        let reloaded = Store::load(&store_path);
+        assert_eq!(reloaded.scale.len(), 1);
+        assert_eq!(
+            reloaded.settings.scale_mac.as_deref(),
+            Some("8C:D0:B2:F6:BE:EF")
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

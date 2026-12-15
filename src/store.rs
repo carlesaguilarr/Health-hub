@@ -68,6 +68,10 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
+        std::fs::metadata(path).ok()?.modified().ok()
+    }
+
     pub fn load(path: &Path) -> Self {
         let mut s: Store = std::fs::read_to_string(path)
             .ok()

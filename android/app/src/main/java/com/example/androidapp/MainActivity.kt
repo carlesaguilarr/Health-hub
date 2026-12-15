@@ -12,7 +12,9 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowInsets
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CountDownLatch
@@ -31,7 +33,13 @@ class MainActivity : NativeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         bleScanner = BleScaleScanner(this)
         super.onCreate(savedInstanceState)
+        applySystemBarTheme(readSavedDarkMode())
         HealthHubWidgetProvider.updateAllWidgets(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applySystemBarTheme(readSavedDarkMode())
     }
 
     override fun onPause() {
@@ -45,8 +53,37 @@ class MainActivity : NativeActivity() {
         super.onDestroy()
     }
 
+    private fun readSavedDarkMode(): Boolean {
+        return try {
+            val file = File(filesDir, "health_hub_store.json")
+            if (file.exists()) {
+                JSONObject(file.readText())
+                    .optJSONObject("settings")
+                    ?.optBoolean("dark_mode", true)
+                    ?: true
+            } else {
+                true
+            }
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    fun applySystemBarTheme(isDark: Boolean) {
+        runOnUiThread {
+            try {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !isDark
+                controller.isAppearanceLightNavigationBars = !isDark
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     @Suppress("unused")
     fun refreshWidgets() {
+        val isDark = readSavedDarkMode()
+        applySystemBarTheme(isDark)
         runOnUiThread {
             HealthHubWidgetProvider.updateAllWidgets(this)
         }

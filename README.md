@@ -28,12 +28,13 @@ Health Hub combines daily activity, sleep, and heart recovery metrics from a **G
 - **Weekly (7d), Monthly (30d), and Quarterly (90d)** aggregated reports with period-over-period deltas and linear trend slopes.
 - **Actionable Insights**: Prioritized rules (`Alert`, `Warning`, `Info`, `Good`) across Activity, Sleep, Heart & Recovery, Body Composition, and cross-metric correlations (e.g., detecting muscle loss during rapid weight loss or correlating short sleep with elevated resting HR / depressed HRV).
 
-### 4. Mobile-First Wabi-Sabi UI & Home Screen Widgets
-- **Sumi & Washi Palette**: Monochrome Japanese ink & paper aesthetic (**Sumi** OLED dark and **Washi** warm handmade paper light) with deliberate **Shu-iro** vermilion focal points.
-- **Graphical Telemetry**: Open *Ensō* step-goal ring, 7-day heart & HRV sparklines, proportional body composition donut, and precision 4-zone clinical range rulers for Body Fat %, BMI, and Visceral Fat.
-- **3 Matching 4×2 Android Widgets**: Steps & Resting HR, Last Sleep & Stages, and Xiaomi S400 Weight & Body Fat widgets that automatically sync with your chosen Sumi/Washi theme.
-- **Safe-Area Insets & Touch-Scrubbable Charts**: Automatic camera-cutout top padding, gesture-bar bottom padding, and charts with a dedicated readout bar below so your finger never covers values.
-- **GitHub Releases Update Checker**: On-demand **Check for Updates** in Settings queries the GitHub Releases API (`carlesaguilarr/Health-hub`) and links straight to the APK download.
+### 4. Mobile-First Wabi-Sabi UI & 4 Home Screen Widgets
+- **Sumi & Washi Aesthetic**: Monochrome Japanese ink & paper hierarchy (**Sumi** OLED dark and **Washi** handmade paper light) with deliberate **Shu-iro** vermilion focal points, hairline-divided surfaces, and a clean word-only 4-tab bottom navigation (`Today · Body · Sleep · Reports`).
+- **Bespoke Graphical Telemetry**: Custom-painted open *Ensō* step-goal ring, 7-day heart & HRV sparklines, proportional body composition donut, 4-zone clinical range rulers (Body Fat %, BMI, Visceral Fat), stacked Sleep Architecture column chart, daily steps bar chart, and interactive trend line charts.
+- **4 Matching 4×2 Android Widgets**:
+  - **Steps & Heart**, **Last Sleep**, and **Xiaomi S400 Scale** widgets rendered as unified single Wabi-Sabi cards with hairline dividers, matching your chosen Sumi/Washi theme.
+  - **Live S400 Weigh-in Widget**: Start and stop listening for Xiaomi S400 BLE (`0xFE95`) measurements directly from your Android home screen (`ScaleScanService` + Rust MiBeacon JNI), saving weigh-ins automatically.
+- **Safe-Area Insets & GitHub Update Checker**: Automatic camera-cutout / gesture-bar insets plus on-demand **Check for Updates** in Settings querying GitHub Releases (`carlesaguilarr/Health-hub`).
 
 ---
 
@@ -57,7 +58,9 @@ Health Hub combines daily activity, sleep, and heart recovery metrics from a **G
         ├── MainActivity.kt             # NativeActivity host, clipboard, insets & release update check
         ├── HealthBridge.kt             # Android Health Connect reader
         ├── BleScaleScanner.kt          # Passive BLE scanner for Xiaomi 0xFE95 broadcasts
-        ├── HealthHubWidgetProvider.kt  # 3 Wabi-Sabi 4x2 home screen widgets (Activity, Sleep, S400)
+        ├── HealthHubWidgetProvider.kt  # Wabi-Sabi 4x2 home screen widgets (Activity, Sleep, S400, Live)
+        ├── ScaleScanWidgetProvider.kt  # 4th 4x2 widget to trigger live S400 weigh-ins
+        ├── ScaleScanService.kt         # Foreground BLE service calling Rust MiBeacon JNI
         └── PermissionsActivity.kt      # Runtime permissions & Health Connect manager screen
 ```
 
