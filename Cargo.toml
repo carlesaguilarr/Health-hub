@@ -1,6 +1,6 @@
 [package]
 name = "androidapp"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "Health Hub: Fitbit Air (via Health Connect) + Xiaomi S400 scale metrics, reports and recommendations"
 

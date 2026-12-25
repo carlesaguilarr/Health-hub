@@ -106,6 +106,37 @@ impl Store {
         std::fs::rename(&tmp, path).map_err(|e| e.to_string())
     }
 
+    /// Serializes a privacy-safe copy of the store (omits `settings`, including BLE bindkey and MAC).
+    pub fn export_sanitized_json(
+        &self,
+        app_version: &str,
+        exported_at_ms: i64,
+    ) -> Result<String, String> {
+        #[derive(Serialize)]
+        struct StoreExport<'a> {
+            schema_version: u32,
+            app_version: &'a str,
+            exported_at_ms: i64,
+            last_sync_ms: Option<i64>,
+            profile: &'a Option<UserProfile>,
+            days: &'a BTreeMap<NaiveDate, DayMetrics>,
+            sleep: &'a [SleepSession],
+            scale: &'a [ScaleMeasurement],
+        }
+
+        let payload = StoreExport {
+            schema_version: 1,
+            app_version,
+            exported_at_ms,
+            last_sync_ms: self.last_sync_ms,
+            profile: &self.profile,
+            days: &self.days,
+            sleep: &self.sleep,
+            scale: &self.scale,
+        };
+        serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
+    }
+
     pub fn profile(&self) -> UserProfile {
         self.profile.clone().unwrap_or_default()
     }
@@ -433,5 +464,51 @@ mod tests {
         let s: Store = serde_json::from_str(legacy).unwrap();
         assert!(s.settings.dark_mode);
         assert_eq!(s.settings.sync_days_back, 30);
+    }
+
+    #[test]
+    fn export_sanitized_json_omits_settings_secrets() {
+        let mut s = Store::in_memory();
+        s.settings.bindkey = "0728974d657a4b60964c1b1677f35f7c".into();
+        s.settings.scale_mac = Some("8C:D0:B2:F6:BE:EF".into());
+        s.settings.scale_profile_id = Some(2);
+        s.profile = Some(UserProfile::default());
+        s.last_sync_ms = Some(1_700_000_000_000);
+        let date = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+        s.days.insert(
+            date,
+            DayMetrics {
+                date,
+                steps: Some(10_500),
+                ..Default::default()
+            },
+        );
+        s.scale.push(ScaleMeasurement {
+            time_ms: 1_700_000_000_000,
+            weight_kg: 79.4,
+            impedance_low: Some(480.0),
+            impedance_high: Some(420.0),
+            heart_rate: Some(62),
+            profile_id: Some(2),
+            reported_body_fat: Some(20.1),
+            source: MeasurementSource::ScaleBle,
+        });
+
+        let json = s.export_sanitized_json("0.5.0", 1_700_000_123_456).unwrap();
+        assert!(!json.contains("bindkey"));
+        assert!(!json.contains("scale_mac"));
+        assert!(!json.contains("0728974d657a4b60964c1b1677f35f7c"));
+        assert!(!json.contains("8C:D0:B2:F6:BE:EF"));
+
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["schema_version"], 1);
+        assert_eq!(v["app_version"], "0.5.0");
+        assert_eq!(v["exported_at_ms"], 1_700_000_123_456_i64);
+        assert_eq!(v["last_sync_ms"], 1_700_000_000_000_i64);
+        assert!(v["profile"].is_object());
+        assert_eq!(v["days"]["2026-12-20"]["steps"], 10_500);
+        assert!(v["sleep"].is_array());
+        assert_eq!(v["scale"].as_array().unwrap().len(), 1);
+        assert!(v.get("settings").is_none());
     }
 }

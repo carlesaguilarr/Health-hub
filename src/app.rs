@@ -4071,6 +4071,20 @@ impl HealthHubApp {
 
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
+                if p.wabi_button(ui, "Export JSON", BtnStyle::InkSolid)
+                    .clicked()
+                {
+                    let now = Local::now();
+                    let filename = format!("health_hub_export_{}.json", now.format("%Y-%m-%d"));
+                    match self
+                        .store
+                        .export_sanitized_json(platform::APP_VERSION, now.timestamp_millis())
+                    {
+                        Ok(json) => self.bridge.export_json(filename, json),
+                        Err(e) => self.set_status(StatusLevel::Error, format!("Export failed: {e}")),
+                    }
+                }
+
                 if p.wabi_button(ui, "Load Demo Data", BtnStyle::Subtle)
                     .clicked()
                 {
@@ -4105,7 +4119,7 @@ impl HealthHubApp {
             ui.add(
                 egui::Label::new(
                     RichText::new(
-                        "100% local health storage (health_hub_store.json) • Network access occurs only when you manually tap Check for Updates.",
+                        "100% local health storage (health_hub_store.json) • JSON exports exclude your Xiaomi BLE bindkey and scale MAC address • Network access occurs only when you manually tap Check for Updates.",
                     )
                     .size(11.5)
                     .color(p.muted),

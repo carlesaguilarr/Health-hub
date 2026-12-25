@@ -300,6 +300,45 @@ impl PlatformBridge {
         }
     }
 
+    pub fn export_json(&self, filename: String, json: String) {
+        let tx = self.tx.clone();
+        #[cfg(target_os = "android")]
+        {
+            std::thread::spawn(move || match android_impl::export_json(&filename, &json) {
+                Ok(msg) if msg == "OK" => {
+                    let _ = tx.send(PlatformEvent::Status(format!("Ready to share {filename}")));
+                }
+                Ok(msg) => {
+                    let _ = tx.send(PlatformEvent::Status(format!("Export failed: {msg}")));
+                }
+                Err(e) => {
+                    let _ = tx.send(PlatformEvent::Status(format!("Export failed: {e}")));
+                }
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            std::thread::spawn(move || {
+                let storage = Self::storage_path();
+                let dir = storage.parent().unwrap_or_else(|| std::path::Path::new("."));
+                let out_path = dir.join(&filename);
+                let res = std::fs::create_dir_all(dir)
+                    .and_then(|()| std::fs::write(&out_path, json));
+                match res {
+                    Ok(()) => {
+                        let _ = tx.send(PlatformEvent::Status(format!(
+                            "Exported JSON to {}",
+                            out_path.display()
+                        )));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(PlatformEvent::Status(format!("Export failed: {e}")));
+                    }
+                }
+            });
+        }
+    }
+
     pub fn refresh_widgets(&self) {
         #[cfg(target_os = "android")]
         {
@@ -925,6 +964,32 @@ pub mod android_impl {
                 .map_err(|e| {
                     let _ = env.exception_clear();
                     format!("readHealthJson failed: {e}")
+                })?
+                .l()
+                .map_err(|e| e.to_string())?;
+            let jstr = JString::from(res);
+            let rust_str: String = env.get_string(&jstr).map_err(|e| e.to_string())?.into();
+            Ok(rust_str)
+        })
+    }
+
+    pub fn export_json(file_name: &str, json_content: &str) -> Result<String, String> {
+        with_activity(|env, act| {
+            let jname = env.new_string(file_name).map_err(|e| e.to_string())?;
+            let jjson = env.new_string(json_content).map_err(|e| e.to_string())?;
+            let res = env
+                .call_method(
+                    act,
+                    "exportJsonFile",
+                    "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                    &[
+                        JValue::Object(&JObject::from(jname)),
+                        JValue::Object(&JObject::from(jjson)),
+                    ],
+                )
+                .map_err(|e| {
+                    let _ = env.exception_clear();
+                    format!("exportJsonFile failed: {e}")
                 })?
                 .l()
                 .map_err(|e| e.to_string())?;

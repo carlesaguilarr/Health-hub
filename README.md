@@ -36,6 +36,7 @@ Health Hub combines daily activity, sleep, and heart recovery metrics from a **G
 - **Locked `2×1` Live S400 Weigh-in Widget (`ScaleScanWidgetProvider`)**:
   - Compact `2×1` pill showing your latest S400 reading + instant **Scan / Stop** button to run live Xiaomi S400 BLE (`0xFE95`) weigh-ins from your home screen (`ScaleScanService` + Rust MiBeacon JNI).
 - **Safe-Area Insets & GitHub Update Checker**: Automatic camera-cutout / gesture-bar insets plus on-demand **Check for Updates** in Settings querying GitHub Releases (`carlesaguilarr/Health-hub`).
+- **Sanitized JSON Export**: One-tap **Export JSON** in **Settings → Appearance & Local Data** exports `health_hub_export_YYYY-MM-DD.json` via the Android Share Sheet (`FileProvider`) for wireless backup or sharing (e.g., Google Drive), omitting `settings` (Xiaomi BLE bindkey and scale MAC address).
 
 ---
 
@@ -56,7 +57,7 @@ Health Hub combines daily activity, sleep, and heart recovery metrics from a **G
 │   └── platform.rs             # JNI bridge (Android) & desktop simulation fallback
 └── android/                    # Android Gradle project (Kotlin bridge)
     └── app/src/main/java/com/example/androidapp/
-        ├── MainActivity.kt             # NativeActivity host, clipboard, insets & release update check
+        ├── MainActivity.kt             # NativeActivity host, clipboard, insets, JSON export share sheet & release update check
         ├── HealthBridge.kt             # Android Health Connect reader
         ├── BleScaleScanner.kt          # Passive BLE scanner for Xiaomi 0xFE95 broadcasts
         ├── HealthHubWidgetProvider.kt  # Modular Wabi-Sabi widgets (4x1/4x2/2x2/2x1) with One UI scaling

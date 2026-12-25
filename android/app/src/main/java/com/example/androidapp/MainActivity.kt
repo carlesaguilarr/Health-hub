@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowInsets
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import org.json.JSONObject
 import java.io.File
@@ -221,6 +222,49 @@ class MainActivity : NativeActivity() {
             JSONObject().put("__error", t.message ?: t.javaClass.simpleName).toString()
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    @Suppress("unused")
+    fun exportJsonFile(fileName: String, jsonContent: String): String {
+        val safeName = File(fileName).name.ifBlank { "health_hub_export.json" }
+        val result = AtomicReference("OK")
+        val latch = CountDownLatch(1)
+        try {
+            val exportDir = File(cacheDir, "exports")
+            if (!exportDir.exists() && !exportDir.mkdirs()) {
+                return "ERROR: Could not create exports cache directory"
+            }
+            exportDir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("health_hub_export_") && it.name.endsWith(".json") }
+                ?.forEach { it.delete() }
+
+            val outFile = File(exportDir, safeName)
+            outFile.writeText(jsonContent, Charsets.UTF_8)
+
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
+            runOnUiThread {
+                try {
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, safeName)
+                        clipData = ClipData.newRawUri(safeName, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(sendIntent, "Export Health Hub JSON"))
+                } catch (t: Throwable) {
+                    result.set("ERROR: ${t.message ?: t.javaClass.simpleName}")
+                } finally {
+                    latch.countDown()
+                }
+            }
+            if (!latch.await(3000, TimeUnit.MILLISECONDS)) {
+                return "ERROR: Timed out opening share sheet"
+            }
+            return result.get()
+        } catch (t: Throwable) {
+            return "ERROR: ${t.message ?: t.javaClass.simpleName}"
         }
     }
 
